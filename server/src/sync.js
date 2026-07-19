@@ -70,16 +70,37 @@ async function fetchThumb(videoId) {
   }
 }
 
+const VIDEO_ID_RE = /^[\w-]{11}$/;
+
+/** Defensive extraction: supports classic video nodes (PlaylistVideo, GridVideo, …)
+ *  as well as newer LockupView-style items. Returns null if no video id is found. */
 function itemToVideo(item, sourceId) {
+  const id =
+    item.id ??
+    item.content_id ??
+    item.video_id ??
+    item.on_tap_endpoint?.payload?.videoId ??
+    item.renderer_context?.command_context?.on_tap?.payload?.videoId;
+  if (!id || !VIDEO_ID_RE.test(id)) return null;
   return {
-    id: item.id,
-    title: text(item.title),
+    id,
+    title: text(item.title) || text(item.metadata?.title) || '',
     description: '',
-    channel: text(item.author?.name ?? item.author),
-    duration: item.duration?.seconds ?? 0,
+    channel:
+      text(item.author?.name ?? item.author) ||
+      text(item.metadata?.metadata?.metadata_rows?.[0]?.metadata_parts?.[0]?.text) ||
+      '',
+    duration: item.duration?.seconds ?? item.length_seconds ?? 0,
     source_id: sourceId,
     published: text(item.published) || '',
   };
+}
+
+/** Prefer the convenience .videos getter, fall back to raw .items. */
+function feedItems(feed) {
+  const vids = feed.videos;
+  if (vids?.length) return [...vids];
+  return [...(feed.items ?? [])];
 }
 
 /** Resolve one whitelist entry to a list of video metadata objects. */
@@ -101,13 +122,14 @@ async function resolveEntry(entry) {
     });
   } else if (entry.type === 'playlist') {
     let pl = await yt.getPlaylist(entry.yt_id);
-    let items = [...pl.videos];
+    let items = feedItems(pl);
     while (pl.has_continuation && items.length < MAX_VIDEOS_PER_PLAYLIST) {
       pl = await pl.getContinuation();
-      items.push(...pl.videos);
+      items.push(...feedItems(pl));
     }
     for (const item of items.slice(0, MAX_VIDEOS_PER_PLAYLIST)) {
-      if (item.id) out.push(itemToVideo(item, entry.id));
+      const vid = itemToVideo(item, entry.id);
+      if (vid) out.push(vid);
     }
   } else if (entry.type === 'channel') {
     // Channel feeds are ordered newest first, so the first N items are the latest uploads.
@@ -115,18 +137,19 @@ async function resolveEntry(entry) {
     let items = [];
     try {
       let feed = await ch.getVideos();
-      items = [...feed.videos];
+      items = feedItems(feed);
       while (feed.has_continuation && items.length < MAX_VIDEOS_PER_CHANNEL) {
         feed = await feed.getContinuation();
-        items.push(...feed.videos);
+        items.push(...feedItems(feed));
       }
     } catch (e) {
       console.warn(`Videos tab failed for ${entry.yt_id} (${e.message}), falling back to channel home`);
     }
     // Fallback: some channels expose videos only on their home tab
-    if (items.length === 0 && ch.videos?.length) items = [...ch.videos];
+    if (items.length === 0) items = feedItems(ch);
     for (const item of items.slice(0, MAX_VIDEOS_PER_CHANNEL)) {
-      if (item.id) out.push(itemToVideo(item, entry.id));
+      const vid = itemToVideo(item, entry.id);
+      if (vid) out.push(vid);
     }
   }
   return out;
