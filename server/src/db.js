@@ -35,6 +35,11 @@ db.exec(`
   );
 `);
 
+// Migration: per-entry sync error, surfaced in the admin UI
+try {
+  db.exec("ALTER TABLE whitelist ADD COLUMN last_error TEXT DEFAULT ''");
+} catch { /* column already exists */ }
+
 export const q = {
   allWhitelist: db.prepare('SELECT * FROM whitelist ORDER BY added_at DESC'),
   getWhitelist: db.prepare('SELECT * FROM whitelist WHERE id = ?'),
@@ -43,6 +48,7 @@ export const q = {
     'INSERT OR IGNORE INTO whitelist (type, yt_id, url, title) VALUES (@type, @yt_id, @url, @title)'
   ),
   deleteWhitelist: db.prepare('DELETE FROM whitelist WHERE id = ?'),
+  setWhitelistError: db.prepare('UPDATE whitelist SET last_error = ? WHERE id = ?'),
 
   allVideos: db.prepare('SELECT * FROM videos ORDER BY added_at DESC'),
   readyVideos: db.prepare("SELECT * FROM videos WHERE status = 'ready' ORDER BY added_at DESC"),

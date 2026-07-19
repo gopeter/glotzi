@@ -11,7 +11,7 @@ const MAX_VIDEOS_PER_CHANNEL = Number(process.env.MAX_VIDEOS_PER_CHANNEL || 10);
 
 let ytPromise = null;
 function getYT() {
-  if (!ytPromise) ytPromise = Innertube.create({ generate_session_locally: true });
+  if (!ytPromise) ytPromise = Innertube.create();
   return ytPromise;
 }
 
@@ -152,7 +152,18 @@ export async function entryTitle(entry) {
 }
 
 export async function syncEntry(entry) {
-  const videos = await resolveEntry(entry);
+  let videos;
+  try {
+    videos = await resolveEntry(entry);
+  } catch (e) {
+    q.setWhitelistError.run(e.message, entry.id);
+    throw e;
+  }
+  if (videos.length === 0 && entry.type !== 'video') {
+    q.setWhitelistError.run('0 Videos gefunden – youtubei.js-Parser-Problem? Server-Logs prüfen.', entry.id);
+  } else {
+    q.setWhitelistError.run('', entry.id);
+  }
   for (const vid of videos) {
     q.upsertVideo.run(vid);
     await fetchThumb(vid.id);

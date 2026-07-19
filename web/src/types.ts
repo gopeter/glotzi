@@ -18,6 +18,7 @@ export interface WhitelistEntry {
   title: string;
   added_at: string;
   video_count: number;
+  last_error: string;
 }
 
 export interface ServerStatus {

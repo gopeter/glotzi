@@ -95,4 +95,5 @@ input {
 .wl-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .wl-count { color: var(--muted); font-size: 13px; white-space: nowrap; }
 .wl-del { font-size: 17px; opacity: 0.8; }
+.wl-error { margin: -4px 0 10px 6px; }
 details summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; }

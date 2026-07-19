@@ -117,11 +117,14 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
         <section>
           <h3>Whitelist ({entries.length})</h3>
           {entries.map((e) => (
-            <div key={e.id} className="wl-row">
-              <span className="badge">{TYPE_LABEL[e.type]}</span>
-              <span className="wl-title">{e.title || e.yt_id}</span>
-              <span className="wl-count">{e.video_count} Videos</span>
-              <button className="wl-del" onClick={() => remove(e)}>🗑</button>
+            <div key={e.id}>
+              <div className="wl-row">
+                <span className="badge">{TYPE_LABEL[e.type]}</span>
+                <span className="wl-title">{e.title || e.yt_id}</span>
+                <span className="wl-count">{e.video_count} Videos</span>
+                <button className="wl-del" onClick={() => remove(e)}>🗑</button>
+              </div>
+              {e.last_error && <p className="error wl-error">⚠ {e.last_error}</p>}
             </div>
           ))}
           {entries.length === 0 && <p className="hint">Noch nichts auf der Whitelist.</p>}
