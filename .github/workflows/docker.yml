@@ -34,8 +34,8 @@ jobs:
           push: true
           platforms: linux/amd64,linux/arm64
           tags: ${{ env.REGISTRY }}/${{ env.OWNER }}/glotzi:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=glotzi
+          cache-to: type=gha,mode=max,scope=glotzi
 
       - name: Build & push glotzi-caddy
         uses: docker/build-push-action@v6
@@ -44,5 +44,5 @@ jobs:
           push: true
           platforms: linux/amd64,linux/arm64
           tags: ${{ env.REGISTRY }}/${{ env.OWNER }}/glotzi-caddy:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=glotzi-caddy
+          cache-to: type=gha,mode=max,scope=glotzi-caddy
