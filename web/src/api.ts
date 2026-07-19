@@ -35,8 +35,10 @@ export async function checkPin(pin: string): Promise<boolean> {
   }
 }
 
+// Note: only set Content-Type on requests that actually have a body –
+// Fastify rejects bodyless requests with a JSON content type (400).
 function adminHeaders(pin: string) {
-  return { 'x-admin-pin': pin, 'Content-Type': 'application/json' };
+  return { 'x-admin-pin': pin };
 }
 
 export async function getWhitelist(pin: string): Promise<WhitelistEntry[]> {
@@ -48,7 +50,7 @@ export async function getWhitelist(pin: string): Promise<WhitelistEntry[]> {
 export async function addWhitelist(pin: string, url: string): Promise<void> {
   const res = await fetch('/api/whitelist', {
     method: 'POST',
-    headers: adminHeaders(pin),
+    headers: { ...adminHeaders(pin), 'Content-Type': 'application/json' },
     body: JSON.stringify({ url }),
   });
   if (!res.ok) {
