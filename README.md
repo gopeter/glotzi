@@ -119,6 +119,8 @@ PersistentKeepalive = 25
 
 Note: the VPN is only needed for *syncing* on the road. Offline playback of downloaded videos needs no connection at all.
 
+**Family members without VPN skills:** consider [Tailscale](https://tailscale.com) instead of plain WireGuard — same protocol underneath, but onboarding is just "install the app, tap the invite link". Invite family devices to your tailnet (or use a shared account), allow access to the Docker host, done. No configs, no key management, nothing exposed publicly.
+
 ### 4. Smoke test
 
 1. Parent area (⚙️, PIN): paste a YouTube link → watch the status until videos are "ready".
@@ -132,8 +134,9 @@ Note: the VPN is only needed for *syncing* on the road. Offline playback of down
 ## Usage
 
 1. **Parent area** (⚙️, PIN): paste a video, playlist, or channel link (`watch?v=…`, `playlist?list=…`, `youtube.com/@channel`). Channels and playlists are re-checked for new videos every 6 hours.
-2. **Kid view:** pick a profile, watch, search — search runs entirely on-device.
-3. **Offline:** ⬇ on a card stores the video on the device (do this on Wi-Fi). Without a connection the app automatically shows what's stored.
+2. **Profiles:** create kid profiles in the parent area. Each whitelist entry can be assigned to specific profiles via the toggle chips — entries without any assignment are visible to everyone. Profile selection in the kid view is intentionally open (curation, not security); the parent area is what's PIN-protected.
+3. **Kid view:** pick a profile, watch, search — search runs entirely on-device.
+4. **Offline:** ⬇ on a card stores the video on the device (do this on Wi-Fi). Without a connection the app automatically shows what's stored.
 
 ## Devices
 

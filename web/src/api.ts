@@ -1,5 +1,19 @@
-import type { Video, WhitelistEntry, ServerStatus } from './types';
+import type { Video, WhitelistEntry, ServerStatus, Profile } from './types';
 import { db } from './db';
+
+/** Load profiles from the server; cache in localStorage for offline use. */
+export async function loadProfiles(): Promise<Profile[]> {
+  try {
+    const res = await fetch('/api/profiles');
+    if (!res.ok) throw new Error(String(res.status));
+    const profiles: Profile[] = await res.json();
+    localStorage.setItem('glotzi.profileCache', JSON.stringify(profiles));
+    return profiles;
+  } catch {
+    const raw = localStorage.getItem('glotzi.profileCache');
+    return raw ? JSON.parse(raw) : [];
+  }
+}
 
 /** Load the video list: online from the server (mirrored into Dexie), offline from Dexie.
  *  Videos stored offline on this device (keepIds) are kept even if the server
@@ -66,6 +80,26 @@ export async function removeWhitelist(pin: string, id: number): Promise<void> {
 
 export async function triggerSync(pin: string): Promise<void> {
   await fetch('/api/sync', { method: 'POST', headers: adminHeaders(pin) });
+}
+
+export async function setEntryProfiles(pin: string, entryId: number, profileIds: number[]): Promise<void> {
+  await fetch(`/api/whitelist/${entryId}/profiles`, {
+    method: 'PUT',
+    headers: { ...adminHeaders(pin), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile_ids: profileIds }),
+  });
+}
+
+export async function addProfile(pin: string, name: string, emoji: string): Promise<void> {
+  await fetch('/api/profiles', {
+    method: 'POST',
+    headers: { ...adminHeaders(pin), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, emoji }),
+  });
+}
+
+export async function removeProfile(pin: string, id: number): Promise<void> {
+  await fetch(`/api/profiles/${id}`, { method: 'DELETE', headers: adminHeaders(pin) });
 }
 
 export async function getServerStatus(pin: string): Promise<ServerStatus> {

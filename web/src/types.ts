@@ -7,6 +7,7 @@ export interface Video {
   published: string;
   thumb: string;
   src: string;
+  allowed_profiles: number[]; // empty = visible to all profiles
   offline?: boolean; // client-side flag
 }
 
@@ -19,6 +20,7 @@ export interface WhitelistEntry {
   added_at: string;
   video_count: number;
   last_error: string;
+  profiles: number[]; // assigned profile ids, empty = all
 }
 
 export interface ServerStatus {
@@ -30,6 +32,7 @@ export interface ServerStatus {
 }
 
 export interface Profile {
+  id: number;
   name: string;
   emoji: string;
 }

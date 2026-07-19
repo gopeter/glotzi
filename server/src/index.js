@@ -42,6 +42,12 @@ const requireAdmin = (req, reply, done) => {
 
 // --- public API (kid app) ---
 app.get('/api/videos', () => {
+  // whitelist_id -> assigned profile ids (no rows = visible to all)
+  const assignments = new Map();
+  for (const a of q.allAssignments.all()) {
+    if (!assignments.has(a.whitelist_id)) assignments.set(a.whitelist_id, []);
+    assignments.get(a.whitelist_id).push(a.profile_id);
+  }
   return q.readyVideos.all().map((v) => ({
     id: v.id,
     title: v.title,
@@ -51,8 +57,11 @@ app.get('/api/videos', () => {
     published: v.published,
     thumb: `/media/thumbs/${v.id}.jpg`,
     src: `/media/${v.id}.mp4`,
+    allowed_profiles: assignments.get(v.source_id) ?? [],
   }));
 });
+
+app.get('/api/profiles', () => q.allProfiles.all());
 
 app.post('/api/pin-check', (req, reply) => {
   if ((req.body?.pin ?? '') === ADMIN_PIN) return { ok: true };
@@ -64,11 +73,39 @@ app.register(async (admin) => {
   admin.addHook('preHandler', requireAdmin);
 
   admin.get('/api/whitelist', () => {
+    const assignments = new Map();
+    for (const a of q.allAssignments.all()) {
+      if (!assignments.has(a.whitelist_id)) assignments.set(a.whitelist_id, []);
+      assignments.get(a.whitelist_id).push(a.profile_id);
+    }
     const entries = q.allWhitelist.all();
     return entries.map((e) => ({
       ...e,
       video_count: q.videosBySource.all(e.id).length,
+      profiles: assignments.get(e.id) ?? [],
     }));
+  });
+
+  admin.put('/api/whitelist/:id/profiles', (req) => {
+    const id = Number(req.params.id);
+    const ids = (req.body?.profile_ids ?? []).map(Number);
+    q.clearAssignments.run(id);
+    for (const pid of ids) q.addAssignment.run(id, pid);
+    return { ok: true };
+  });
+
+  admin.post('/api/profiles', (req, reply) => {
+    const { name, emoji } = req.body ?? {};
+    if (!name?.trim()) return reply.code(400).send({ error: 'name fehlt' });
+    q.insertProfile.run(name.trim(), emoji || '🙂');
+    return { ok: true };
+  });
+
+  admin.delete('/api/profiles/:id', (req) => {
+    const id = Number(req.params.id);
+    q.clearProfileAssignments.run(id);
+    q.deleteProfile.run(id);
+    return { ok: true };
   });
 
   admin.post('/api/whitelist', async (req, reply) => {
@@ -102,6 +139,7 @@ app.register(async (admin) => {
       deleteMedia(v.id);
       q.deleteVideo.run(v.id);
     }
+    q.clearAssignments.run(id);
     q.deleteWhitelist.run(id);
     return { ok: true, removed_videos: videos.length };
   });

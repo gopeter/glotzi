@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { ServerStatus, WhitelistEntry } from '../types';
-import { addWhitelist, checkPin, getServerStatus, getWhitelist, removeWhitelist, triggerSync } from '../api';
+import type { Profile, ServerStatus, WhitelistEntry } from '../types';
+import {
+  addProfile, addWhitelist, checkPin, getServerStatus, getWhitelist, loadProfiles,
+  removeProfile, removeWhitelist, setEntryProfiles, triggerSync,
+} from '../api';
 import { storageEstimate } from '../db';
+
+const PROFILE_EMOJIS = ['🦄', '🦖', '🐼', '🚀', '🐙', '🦊', '🌈', '⚽'];
 
 function fmtBytes(n: number) {
   if (!n) return '0 MB';
@@ -17,13 +22,17 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('');
   const [entries, setEntries] = useState<WhitelistEntry[]>([]);
   const [status, setStatus] = useState<ServerStatus | null>(null);
+  const [profiles, setProfiles] = useState<Profile[]>([]);
   const [newUrl, setNewUrl] = useState('');
+  const [newProfile, setNewProfile] = useState('');
+  const [newProfileEmoji, setNewProfileEmoji] = useState(PROFILE_EMOJIS[0]);
   const [busy, setBusy] = useState(false);
   const [deviceStorage, setDeviceStorage] = useState('');
 
   const refresh = useCallback(async (p: string) => {
     try {
       setEntries(await getWhitelist(p));
+      setProfiles(await loadProfiles());
       setStatus(await getServerStatus(p));
       const est = await storageEstimate();
       setDeviceStorage(`${fmtBytes(est.usage ?? 0)} von ${fmtBytes(est.quota ?? 0)} belegt`);
@@ -66,6 +75,27 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
   const remove = async (entry: WhitelistEntry) => {
     if (!confirm(`"${entry.title || entry.yt_id}" und alle zugehörigen Videos entfernen?`)) return;
     await removeWhitelist(pin, entry.id);
+    refresh(pin);
+  };
+
+  const toggleProfile = async (entry: WhitelistEntry, profileId: number) => {
+    const next = entry.profiles.includes(profileId)
+      ? entry.profiles.filter((id) => id !== profileId)
+      : [...entry.profiles, profileId];
+    await setEntryProfiles(pin, entry.id, next);
+    refresh(pin);
+  };
+
+  const createProfile = async () => {
+    if (!newProfile.trim()) return;
+    await addProfile(pin, newProfile.trim(), newProfileEmoji);
+    setNewProfile('');
+    refresh(pin);
+  };
+
+  const deleteProfile = async (p: Profile) => {
+    if (!confirm(`Profil "${p.name}" löschen? Zuordnungen werden entfernt (Einträge ohne Zuordnung sind für alle sichtbar).`)) return;
+    await removeProfile(pin, p.id);
     refresh(pin);
   };
 
@@ -115,15 +145,57 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
         </section>
 
         <section>
+          <h3>Profile</h3>
+          <p className="hint">
+            Jeder Whitelist-Eintrag kann Profilen zugeordnet werden. Ohne Zuordnung ist er für alle sichtbar.
+          </p>
+          <div className="profile-admin-list">
+            {profiles.map((p) => (
+              <span key={p.id} className="chip profile-chip">
+                {p.emoji} {p.name}
+                <button className="wl-del" title="Profil löschen" onClick={() => deleteProfile(p)}>✕</button>
+              </span>
+            ))}
+          </div>
+          <div className="add-row">
+            <select value={newProfileEmoji} onChange={(e) => setNewProfileEmoji(e.target.value)}>
+              {PROFILE_EMOJIS.map((em) => <option key={em} value={em}>{em}</option>)}
+            </select>
+            <input
+              placeholder="Name des Kindes"
+              value={newProfile}
+              onChange={(e) => setNewProfile(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && createProfile()}
+            />
+            <button className="btn-primary" onClick={createProfile}>Anlegen</button>
+          </div>
+        </section>
+
+        <section>
           <h3>Whitelist ({entries.length})</h3>
           {entries.map((e) => (
-            <div key={e.id}>
+            <div key={e.id} className="wl-block">
               <div className="wl-row">
                 <span className="badge">{TYPE_LABEL[e.type]}</span>
                 <span className="wl-title">{e.title || e.yt_id}</span>
                 <span className="wl-count">{e.video_count} Videos</span>
                 <button className="wl-del" onClick={() => remove(e)}>🗑</button>
               </div>
+              {profiles.length > 0 && (
+                <div className="wl-profiles">
+                  {profiles.map((p) => (
+                    <button
+                      key={p.id}
+                      className={`chip chip-sm ${e.profiles.includes(p.id) ? 'chip-on' : ''}`}
+                      title={`Für ${p.name} ${e.profiles.includes(p.id) ? 'ausblenden' : 'freigeben'}`}
+                      onClick={() => toggleProfile(e, p.id)}
+                    >
+                      {p.emoji} {p.name}
+                    </button>
+                  ))}
+                  {e.profiles.length === 0 && <span className="wl-count">für alle sichtbar</span>}
+                </div>
+              )}
               {e.last_error && <p className="error wl-error">⚠ {e.last_error}</p>}
             </div>
           ))}

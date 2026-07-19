@@ -33,6 +33,19 @@ db.exec(`
     published TEXT DEFAULT '',
     added_at TEXT DEFAULT (datetime('now'))
   );
+  CREATE TABLE IF NOT EXISTS profiles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    emoji TEXT DEFAULT '🙂',
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+  -- Which profiles a whitelist entry is assigned to.
+  -- No rows for an entry = visible to ALL profiles.
+  CREATE TABLE IF NOT EXISTS whitelist_profiles (
+    whitelist_id INTEGER NOT NULL,
+    profile_id INTEGER NOT NULL,
+    PRIMARY KEY (whitelist_id, profile_id)
+  );
 `);
 
 // Migration: per-entry sync error, surfaced in the admin UI
@@ -65,4 +78,12 @@ export const q = {
   `),
   setStatus: db.prepare('UPDATE videos SET status = @status, error = @error WHERE id = @id'),
   deleteVideo: db.prepare('DELETE FROM videos WHERE id = ?'),
+
+  allProfiles: db.prepare('SELECT * FROM profiles ORDER BY created_at'),
+  insertProfile: db.prepare('INSERT INTO profiles (name, emoji) VALUES (?, ?)'),
+  deleteProfile: db.prepare('DELETE FROM profiles WHERE id = ?'),
+  allAssignments: db.prepare('SELECT * FROM whitelist_profiles'),
+  clearAssignments: db.prepare('DELETE FROM whitelist_profiles WHERE whitelist_id = ?'),
+  addAssignment: db.prepare('INSERT OR IGNORE INTO whitelist_profiles (whitelist_id, profile_id) VALUES (?, ?)'),
+  clearProfileAssignments: db.prepare('DELETE FROM whitelist_profiles WHERE profile_id = ?'),
 };

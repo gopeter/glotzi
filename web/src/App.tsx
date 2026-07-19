@@ -11,7 +11,8 @@ import AdminPanel from './components/AdminPanel';
 export default function App() {
   const [profile, setProfile] = useState<Profile | null>(() => {
     const raw = localStorage.getItem('glotzi.profile');
-    return raw ? JSON.parse(raw) : null;
+    const p = raw ? JSON.parse(raw) : null;
+    return p?.id ? p : null; // discard legacy client-only profiles
   });
   const [videos, setVideos] = useState<Video[]>([]);
   const [online, setOnline] = useState(true);
@@ -43,9 +44,14 @@ export default function App() {
 
   const visible = useMemo(() => {
     let list = search(query, videos);
+    if (profile) {
+      list = list.filter(
+        (v) => !v.allowed_profiles?.length || v.allowed_profiles.includes(profile.id)
+      );
+    }
     if (offlineOnly) list = list.filter((v) => v.offline);
     return list;
-  }, [query, videos, offlineOnly]);
+  }, [query, videos, offlineOnly, profile]);
 
   if (!profile) {
     return <ProfileSelect onSelect={(p) => { localStorage.setItem('glotzi.profile', JSON.stringify(p)); setProfile(p); }} />;
