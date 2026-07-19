@@ -1,0 +1,13 @@
+# Secrets
+.env
+
+# Runtime data (videos, DB, thumbnails)
+data/
+
+# Dependencies & build output
+node_modules/
+web/dist/
+
+# Logs & OS cruft
+*.log
+.DS_Store

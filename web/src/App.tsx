@@ -1,0 +1,100 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { Profile, Video } from './types';
+import { loadVideos } from './api';
+import { listOfflineIds } from './db';
+import { buildIndex, search } from './search';
+import ProfileSelect from './components/ProfileSelect';
+import VideoGrid from './components/VideoGrid';
+import Player from './components/Player';
+import AdminPanel from './components/AdminPanel';
+
+export default function App() {
+  const [profile, setProfile] = useState<Profile | null>(() => {
+    const raw = localStorage.getItem('glotzi.profile');
+    return raw ? JSON.parse(raw) : null;
+  });
+  const [videos, setVideos] = useState<Video[]>([]);
+  const [online, setOnline] = useState(true);
+  const [query, setQuery] = useState('');
+  const [playing, setPlaying] = useState<Video | null>(null);
+  const [showAdmin, setShowAdmin] = useState(false);
+  const [offlineOnly, setOfflineOnly] = useState(false);
+
+  const refresh = useCallback(async () => {
+    const { videos: list, online: isOnline } = await loadVideos();
+    const offlineIds = await listOfflineIds();
+    const withFlags = list.map((v) => ({ ...v, offline: offlineIds.has(v.id) }));
+    setVideos(withFlags);
+    setOnline(isOnline);
+    if (!isOnline) setOfflineOnly(true);
+    buildIndex(withFlags);
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    const onNet = () => refresh();
+    window.addEventListener('online', onNet);
+    window.addEventListener('offline', onNet);
+    return () => {
+      window.removeEventListener('online', onNet);
+      window.removeEventListener('offline', onNet);
+    };
+  }, [refresh]);
+
+  const visible = useMemo(() => {
+    let list = search(query, videos);
+    if (offlineOnly) list = list.filter((v) => v.offline);
+    return list;
+  }, [query, videos, offlineOnly]);
+
+  if (!profile) {
+    return <ProfileSelect onSelect={(p) => { localStorage.setItem('glotzi.profile', JSON.stringify(p)); setProfile(p); }} />;
+  }
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <button
+          className="avatar"
+          title="Profil wechseln"
+          onClick={() => { localStorage.removeItem('glotzi.profile'); setProfile(null); }}
+        >
+          {profile.emoji}
+        </button>
+        <input
+          className="search"
+          type="search"
+          placeholder="Suchen…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        {!online && <span className="badge offline-badge">Offline</span>}
+        <button
+          className={`chip ${offlineOnly ? 'chip-on' : ''}`}
+          onClick={() => setOfflineOnly((v) => !v)}
+          title="Nur heruntergeladene Videos zeigen"
+        >
+          ⬇ Gespeichert
+        </button>
+        <button className="gear" title="Elternbereich" onClick={() => setShowAdmin(true)}>
+          ⚙️
+        </button>
+      </header>
+
+      <VideoGrid videos={visible} onPlay={setPlaying} onChanged={refresh} online={online} />
+
+      {visible.length === 0 && (
+        <p className="empty">
+          {videos.length === 0
+            ? online
+              ? 'Noch keine Videos – im Elternbereich (⚙️) Videos, Playlists oder Kanäle hinzufügen.'
+              : 'Keine Videos gespeichert. Zuhause im WLAN Videos herunterladen (⬇), dann klappt es auch unterwegs.'
+            : 'Nichts gefunden.'}
+        </p>
+      )}
+
+      {playing && <Player video={playing} onClose={() => setPlaying(null)} />}
+      {showAdmin && <AdminPanel onClose={() => { setShowAdmin(false); refresh(); }} />}
+    </div>
+  );
+}

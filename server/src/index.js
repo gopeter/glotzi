@@ -1,0 +1,142 @@
+import Fastify from 'fastify';
+import fastifyStatic from '@fastify/static';
+import path from 'node:path';
+import fs from 'node:fs';
+import { db, q, MEDIA_DIR } from './db.js';
+import { parseWhitelistUrl, syncEntry, syncAll, entryTitle } from './sync.js';
+import { enqueueMissing, getStatus, deleteMedia } from './downloader.js';
+
+const PORT = Number(process.env.PORT || 8080);
+const ADMIN_PIN = process.env.ADMIN_PIN || '1234';
+const WEB_DIR = process.env.WEB_DIR || path.resolve(import.meta.dirname, '../../web/dist');
+const SYNC_INTERVAL_H = Number(process.env.SYNC_INTERVAL_HOURS || 6);
+
+const app = Fastify({ logger: true });
+
+// --- static: media (videos + thumbs), with range support ---
+app.register(fastifyStatic, {
+  root: MEDIA_DIR,
+  prefix: '/media/',
+  decorateReply: false,
+  acceptRanges: true,
+  cacheControl: true,
+  maxAge: '1d',
+});
+
+// --- static: web app ---
+if (fs.existsSync(WEB_DIR)) {
+  app.register(fastifyStatic, { root: WEB_DIR, prefix: '/' });
+  app.setNotFoundHandler((req, reply) => {
+    if (req.raw.url?.startsWith('/api/') || req.raw.url?.startsWith('/media/')) {
+      return reply.code(404).send({ error: 'Not found' });
+    }
+    return reply.sendFile('index.html', WEB_DIR); // SPA fallback
+  });
+}
+
+const isAdmin = (req) => req.headers['x-admin-pin'] === ADMIN_PIN;
+const requireAdmin = (req, reply, done) => {
+  if (!isAdmin(req)) return reply.code(401).send({ error: 'Falsche PIN' });
+  done();
+};
+
+// --- public API (kid app) ---
+app.get('/api/videos', () => {
+  return q.readyVideos.all().map((v) => ({
+    id: v.id,
+    title: v.title,
+    description: v.description,
+    channel: v.channel,
+    duration: v.duration,
+    published: v.published,
+    thumb: `/media/thumbs/${v.id}.jpg`,
+    src: `/media/${v.id}.mp4`,
+  }));
+});
+
+app.post('/api/pin-check', (req, reply) => {
+  if ((req.body?.pin ?? '') === ADMIN_PIN) return { ok: true };
+  return reply.code(401).send({ ok: false });
+});
+
+// --- admin API ---
+app.register(async (admin) => {
+  admin.addHook('preHandler', requireAdmin);
+
+  admin.get('/api/whitelist', () => {
+    const entries = q.allWhitelist.all();
+    return entries.map((e) => ({
+      ...e,
+      video_count: q.videosBySource.all(e.id).length,
+    }));
+  });
+
+  admin.post('/api/whitelist', async (req, reply) => {
+    const { url } = req.body ?? {};
+    if (!url) return reply.code(400).send({ error: 'url fehlt' });
+    let parsed;
+    try {
+      parsed = await parseWhitelistUrl(url);
+    } catch (e) {
+      return reply.code(400).send({ error: e.message, message: e.message });
+    }
+    q.insertWhitelist.run({ ...parsed, url, title: '' });
+    const entry = q.findWhitelist.get(parsed.type, parsed.yt_id);
+    // Fetch title + sync in the background so the UI gets an instant response
+    (async () => {
+      try {
+        const title = await entryTitle(entry);
+        db.prepare('UPDATE whitelist SET title = ? WHERE id = ?').run(title, entry.id);
+        await syncEntry({ ...entry, title });
+      } catch (e) {
+        console.error('Hintergrund-Sync fehlgeschlagen:', e.message);
+      }
+    })();
+    return { ok: true, entry };
+  });
+
+  admin.delete('/api/whitelist/:id', (req) => {
+    const id = Number(req.params.id);
+    const videos = q.videosBySource.all(id);
+    for (const v of videos) {
+      deleteMedia(v.id);
+      q.deleteVideo.run(v.id);
+    }
+    q.deleteWhitelist.run(id);
+    return { ok: true, removed_videos: videos.length };
+  });
+
+  admin.post('/api/sync', async () => syncAll());
+
+  admin.get('/api/status', () => {
+    const all = q.allVideos.all();
+    const by = (s) => all.filter((v) => v.status === s);
+    let mediaBytes = 0;
+    try {
+      for (const f of fs.readdirSync(MEDIA_DIR)) {
+        const st = fs.statSync(path.join(MEDIA_DIR, f));
+        if (st.isFile()) mediaBytes += st.size;
+      }
+    } catch { /* ignore */ }
+    return {
+      downloader: getStatus(),
+      counts: {
+        total: all.length,
+        ready: by('ready').length,
+        pending: by('pending').length,
+        downloading: by('downloading').length,
+        error: by('error').length,
+      },
+      errors: by('error').map((v) => ({ id: v.id, title: v.title, error: v.error })),
+      media_bytes: mediaBytes,
+      videos: all.map((v) => ({ id: v.id, title: v.title, status: v.status })),
+    };
+  });
+});
+
+// --- start ---
+app.listen({ port: PORT, host: '0.0.0.0' }).then(() => {
+  enqueueMissing();
+  setTimeout(() => syncAll().catch((e) => console.error(e)), 10_000);
+  setInterval(() => syncAll().catch((e) => console.error(e)), SYNC_INTERVAL_H * 3600 * 1000);
+});

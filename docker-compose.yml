@@ -1,0 +1,40 @@
+services:
+  glotzi:
+    build: .
+    container_name: glotzi
+    # Internal only – access goes through Caddy (HTTPS).
+    # For LAN debugging you can expose 8080:
+    # ports:
+    #   - "8080:8080"
+    environment:
+      # PIN for the parent area – MUST be changed (via .env):
+      - ADMIN_PIN=${ADMIN_PIN:-1234}
+      # Maximum video resolution:
+      - MAX_HEIGHT=1080
+      # How often channels/playlists are checked for new videos:
+      - SYNC_INTERVAL_HOURS=6
+      # Max videos per channel/playlist:
+      - MAX_VIDEOS_PER_SOURCE=300
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+
+  caddy:
+    build: ./caddy
+    container_name: glotzi-caddy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - DOMAIN=${DOMAIN}
+      - CF_API_TOKEN=${CF_API_TOKEN}
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - glotzi
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

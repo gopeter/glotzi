@@ -1,0 +1,41 @@
+# Portainer stack using prebuilt images from GHCR (built by GitHub Actions).
+# Replace YOURUSER with your (lowercase) GitHub username, then paste this
+# into Portainer → Stacks → Add stack → Web editor.
+# Set ADMIN_PIN, DOMAIN and CF_API_TOKEN as environment variables in the
+# Portainer stack UI (or hardcode them here – less recommended).
+
+services:
+  glotzi:
+    image: ghcr.io/YOURUSER/glotzi:latest
+    container_name: glotzi
+    environment:
+      - ADMIN_PIN=${ADMIN_PIN}
+      - MAX_HEIGHT=1080
+      - SYNC_INTERVAL_HOURS=6
+      - MAX_VIDEOS_PER_SOURCE=300
+    volumes:
+      # Videos get big – to store them on a specific disk, replace the named
+      # volume with a bind mount, e.g.  /mnt/tank/glotzi:/data
+      - glotzi_data:/data
+    restart: unless-stopped
+
+  caddy:
+    image: ghcr.io/YOURUSER/glotzi-caddy:latest
+    container_name: glotzi-caddy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - DOMAIN=${DOMAIN}
+      - CF_API_TOKEN=${CF_API_TOKEN}
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - glotzi
+    restart: unless-stopped
+
+volumes:
+  glotzi_data:
+  caddy_data:
+  caddy_config:
