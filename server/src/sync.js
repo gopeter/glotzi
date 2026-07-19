@@ -192,6 +192,26 @@ export async function syncEntry(entry) {
     await fetchThumb(vid.id);
   }
 
+  // Some list item types (LockupView) don't carry a duration – fetch details once.
+  const yt = await getYT();
+  for (const vid of videos) {
+    const stored = q.getVideo.get(vid.id);
+    if (stored && stored.duration > 0) continue;
+    try {
+      const info = await yt.getBasicInfo(vid.id);
+      const duration = info.basic_info.duration ?? 0;
+      if (duration > 0) {
+        q.setVideoDetails.run(
+          duration,
+          (info.basic_info.short_description ?? '').slice(0, 500),
+          vid.id
+        );
+      }
+    } catch (e) {
+      console.warn(`Details for ${vid.id} failed: ${e.message}`);
+    }
+  }
+
   // Mirror the source: remove videos that are no longer part of it
   // (e.g. channel uploads that rotated out of the most-recent window).
   const currentIds = new Set(videos.map((v) => v.id));

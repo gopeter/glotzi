@@ -74,8 +74,10 @@ export const q = {
     ON CONFLICT(id) DO UPDATE SET
       title = excluded.title,
       channel = excluded.channel,
-      duration = excluded.duration
+      -- never overwrite a known duration with 0 (some list item types lack it)
+      duration = CASE WHEN excluded.duration > 0 THEN excluded.duration ELSE videos.duration END
   `),
+  setVideoDetails: db.prepare('UPDATE videos SET duration = ?, description = ? WHERE id = ?'),
   setStatus: db.prepare('UPDATE videos SET status = @status, error = @error WHERE id = @id'),
   deleteVideo: db.prepare('DELETE FROM videos WHERE id = ?'),
 
