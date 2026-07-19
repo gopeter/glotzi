@@ -21,8 +21,8 @@ export default function App() {
   const [offlineOnly, setOfflineOnly] = useState(false);
 
   const refresh = useCallback(async () => {
-    const { videos: list, online: isOnline } = await loadVideos();
     const offlineIds = await listOfflineIds();
+    const { videos: list, online: isOnline } = await loadVideos(offlineIds);
     const withFlags = list.map((v) => ({ ...v, offline: offlineIds.has(v.id) }));
     setVideos(withFlags);
     setOnline(isOnline);

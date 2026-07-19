@@ -1,12 +1,19 @@
 import type { Video, WhitelistEntry, ServerStatus } from './types';
 import { db } from './db';
 
-/** Load the video list: online from the server (mirrored into Dexie), offline from Dexie. */
-export async function loadVideos(): Promise<{ videos: Video[]; online: boolean }> {
+/** Load the video list: online from the server (mirrored into Dexie), offline from Dexie.
+ *  Videos stored offline on this device (keepIds) are kept even if the server
+ *  no longer lists them (e.g. rotated out of a channel's most-recent window). */
+export async function loadVideos(keepIds: Set<string>): Promise<{ videos: Video[]; online: boolean }> {
   try {
     const res = await fetch('/api/videos');
     if (!res.ok) throw new Error(String(res.status));
-    const videos: Video[] = await res.json();
+    const serverVideos: Video[] = await res.json();
+    const serverIds = new Set(serverVideos.map((v) => v.id));
+    const kept = (await db.videos.toArray()).filter(
+      (v) => !serverIds.has(v.id) && keepIds.has(v.id)
+    );
+    const videos = [...serverVideos, ...kept];
     await db.videos.clear();
     await db.videos.bulkPut(videos);
     return { videos, online: true };

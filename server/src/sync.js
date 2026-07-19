@@ -2,9 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Innertube } from 'youtubei.js';
 import { q, THUMB_DIR } from './db.js';
-import { enqueueMissing } from './downloader.js';
+import { enqueueMissing, deleteMedia } from './downloader.js';
 
-const MAX_VIDEOS_PER_SOURCE = Number(process.env.MAX_VIDEOS_PER_SOURCE || 300);
+// Playlists are mirrored to their first N entries (playlist order); the rest is pruned.
+const MAX_VIDEOS_PER_PLAYLIST = Number(process.env.MAX_VIDEOS_PER_PLAYLIST || 20);
+// Channels are mirrored to their N most recent videos; older ones are pruned.
+const MAX_VIDEOS_PER_CHANNEL = Number(process.env.MAX_VIDEOS_PER_CHANNEL || 10);
 
 let ytPromise = null;
 function getYT() {
@@ -27,8 +30,11 @@ export async function parseWhitelistUrl(rawUrl) {
     throw new Error('Keine YouTube-URL');
   }
 
+  // A list param wins over a video id: URLs copied while a playlist is
+  // playing look like watch?v=XYZ&list=PL... and the user almost certainly
+  // means the playlist. ("RD..." radio mixes are auto-generated, skip those.)
   const list = url.searchParams.get('list');
-  if (list && !url.searchParams.get('v')) return { type: 'playlist', yt_id: list };
+  if (list && !list.startsWith('RD')) return { type: 'playlist', yt_id: list };
 
   if (host === 'youtu.be') {
     const id = url.pathname.slice(1).split('/')[0];
@@ -39,7 +45,6 @@ export async function parseWhitelistUrl(rawUrl) {
   if (url.pathname.startsWith('/shorts/')) {
     return { type: 'video', yt_id: url.pathname.split('/')[2] };
   }
-  if (list) return { type: 'playlist', yt_id: list };
 
   const chMatch = url.pathname.match(/^\/channel\/([^/]+)/);
   if (chMatch) return { type: 'channel', yt_id: chMatch[1] };
@@ -97,22 +102,30 @@ async function resolveEntry(entry) {
   } else if (entry.type === 'playlist') {
     let pl = await yt.getPlaylist(entry.yt_id);
     let items = [...pl.videos];
-    while (pl.has_continuation && items.length < MAX_VIDEOS_PER_SOURCE) {
+    while (pl.has_continuation && items.length < MAX_VIDEOS_PER_PLAYLIST) {
       pl = await pl.getContinuation();
       items.push(...pl.videos);
     }
-    for (const item of items.slice(0, MAX_VIDEOS_PER_SOURCE)) {
+    for (const item of items.slice(0, MAX_VIDEOS_PER_PLAYLIST)) {
       if (item.id) out.push(itemToVideo(item, entry.id));
     }
   } else if (entry.type === 'channel') {
+    // Channel feeds are ordered newest first, so the first N items are the latest uploads.
     const ch = await yt.getChannel(entry.yt_id);
-    let feed = await ch.getVideos();
-    let items = [...feed.videos];
-    while (feed.has_continuation && items.length < MAX_VIDEOS_PER_SOURCE) {
-      feed = await feed.getContinuation();
-      items.push(...feed.videos);
+    let items = [];
+    try {
+      let feed = await ch.getVideos();
+      items = [...feed.videos];
+      while (feed.has_continuation && items.length < MAX_VIDEOS_PER_CHANNEL) {
+        feed = await feed.getContinuation();
+        items.push(...feed.videos);
+      }
+    } catch (e) {
+      console.warn(`Videos tab failed for ${entry.yt_id} (${e.message}), falling back to channel home`);
     }
-    for (const item of items.slice(0, MAX_VIDEOS_PER_SOURCE)) {
+    // Fallback: some channels expose videos only on their home tab
+    if (items.length === 0 && ch.videos?.length) items = [...ch.videos];
+    for (const item of items.slice(0, MAX_VIDEOS_PER_CHANNEL)) {
       if (item.id) out.push(itemToVideo(item, entry.id));
     }
   }
@@ -144,6 +157,18 @@ export async function syncEntry(entry) {
     q.upsertVideo.run(vid);
     await fetchThumb(vid.id);
   }
+
+  // Mirror the source: remove videos that are no longer part of it
+  // (e.g. channel uploads that rotated out of the most-recent window).
+  const currentIds = new Set(videos.map((v) => v.id));
+  for (const existing of q.videosBySource.all(entry.id)) {
+    if (!currentIds.has(existing.id)) {
+      deleteMedia(existing.id);
+      q.deleteVideo.run(existing.id);
+      console.log(`Pruned '${existing.title}' (no longer in source)`);
+    }
+  }
+
   console.log(`Sync '${entry.title || entry.yt_id}': ${videos.length} Videos`);
   enqueueMissing();
   return videos.length;

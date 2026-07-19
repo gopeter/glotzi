@@ -13,8 +13,10 @@ services:
       - MAX_HEIGHT=1080
       # How often channels/playlists are checked for new videos:
       - SYNC_INTERVAL_HOURS=6
-      # Max videos per channel/playlist:
-      - MAX_VIDEOS_PER_SOURCE=300
+      # Channels: mirror only the N most recent videos (older ones are pruned):
+      - MAX_VIDEOS_PER_CHANNEL=10
+      # Playlists: mirror only the first N entries (playlist order):
+      - MAX_VIDEOS_PER_PLAYLIST=20
     volumes:
       - ./data:/data
     restart: unless-stopped

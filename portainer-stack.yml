@@ -12,7 +12,8 @@ services:
       - ADMIN_PIN=${ADMIN_PIN}
       - MAX_HEIGHT=1080
       - SYNC_INTERVAL_HOURS=6
-      - MAX_VIDEOS_PER_SOURCE=300
+      - MAX_VIDEOS_PER_CHANNEL=10
+      - MAX_VIDEOS_PER_PLAYLIST=20
     volumes:
       # Videos get big – to store them on a specific disk, replace the named
       # volume with a bind mount, e.g.  /mnt/tank/glotzi:/data

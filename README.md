@@ -38,10 +38,27 @@ This is 100% vibed coded, right before leaving for a family vacation 😄
 
 A private IP in a public zone is fine — it isn't routable from outside anyway. Proxy must be **off**.
 
+Alternatively, create the record via the API using the same token (after creating it in the next step):
+
+```bash
+TOKEN=your-cf-api-token
+ZONE=yourdomain.tld
+LAN_IP=192.168.1.50
+
+ZONE_ID=$(curl -s -H "Authorization: Bearer $TOKEN" \
+  "https://api.cloudflare.com/client/v4/zones?name=$ZONE" | jq -r '.result[0].id')
+
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/dns_records" \
+  -d "{\"type\":\"A\",\"name\":\"glotzi\",\"content\":\"$LAN_IP\",\"proxied\":false,\"ttl\":300}" | jq '.success'
+```
+
 **API token** (dashboard → My Profile → API Tokens → Create Token → "Edit zone DNS" template):
 
-- Permissions: `Zone → DNS → Edit`
+- Permissions: `Zone → DNS → Edit` **and** `Zone → Zone → Read` (add the second one manually — the template only includes the first)
 - Zone Resources: `Include → Specific zone → yourdomain.tld`
+
+No account ID is needed — the token itself identifies the zone.
 
 ### 2a. Start with Docker Compose (build locally)
 
@@ -54,7 +71,16 @@ docker compose up -d --build
 
 ### 2b. Or: deploy with Portainer (prebuilt images)
 
-A GitHub Actions workflow builds and publishes both images to GHCR on every push to `main` (`ghcr.io/<owner>/glotzi` and `ghcr.io/<owner>/glotzi-caddy`, amd64 + arm64). On first publish, set the packages to *public* on GitHub (repo → Packages → Package settings) so your server can pull without credentials.
+A GitHub Actions workflow builds and publishes both images to GHCR on every push to `main` (`ghcr.io/<owner>/glotzi` and `ghcr.io/<owner>/glotzi-caddy`, amd64 + arm64; note the arm64 build runs under QEMU emulation and takes a while).
+
+**One-time: make the images public.** GHCR packages are always *private* after the first push — even if the repo is public — so your server couldn't pull them without credentials. After the first successful workflow run:
+
+1. Open your repo on GitHub → right sidebar → **Packages** (or `github.com/<user>?tab=packages`)
+2. Click the `glotzi` package → **Package settings** (bottom right)
+3. **Danger Zone → Change visibility → Public** and confirm
+4. Repeat for `glotzi-caddy`
+
+(Alternative if you'd rather keep them private: add ghcr.io as a registry in Portainer with your GitHub username + a personal access token with `read:packages` scope.)
 
 In Portainer: **Stacks → Add stack → Web editor**, paste the contents of [`portainer-stack.yml`](portainer-stack.yml) (replace `YOURUSER` with your lowercase GitHub username), add `ADMIN_PIN`, `DOMAIN` and `CF_API_TOKEN` as environment variables in the stack UI, deploy. Updates: push to `main`, then re-pull the images in Portainer.
 
@@ -130,7 +156,8 @@ Note: the VPN is only needed for *syncing* on the road. Offline playback of down
 |---|---|---|
 | `MAX_HEIGHT` | `1080` | Max video resolution (720 saves ~50% storage) |
 | `SYNC_INTERVAL_HOURS` | `6` | Re-check interval for channels/playlists |
-| `MAX_VIDEOS_PER_SOURCE` | `300` | Max videos per channel/playlist |
+| `MAX_VIDEOS_PER_CHANNEL` | `10` | Channels are mirrored to their N most recent videos; older ones are pruned (server-side files deleted). Videos already downloaded to a device stay available there. |
+| `MAX_VIDEOS_PER_PLAYLIST` | `20` | Playlists are mirrored to their first N entries (playlist order); the rest is pruned |
 
 All data (DB, videos, thumbnails) lives in `./data/` — back up that folder.
 
