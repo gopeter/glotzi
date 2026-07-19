@@ -54,7 +54,15 @@ export default function App() {
   }, [query, videos, offlineOnly, profile]);
 
   if (!profile) {
-    return <ProfileSelect onSelect={(p) => { localStorage.setItem('glotzi.profile', JSON.stringify(p)); setProfile(p); }} />;
+    return (
+      <>
+        <ProfileSelect onSelect={(p) => { localStorage.setItem('glotzi.profile', JSON.stringify(p)); setProfile(p); }} />
+        <button className="gear gear-float" title="Elternbereich" onClick={() => setShowAdmin(true)}>
+          ⚙️
+        </button>
+        {showAdmin && <AdminPanel onClose={() => setShowAdmin(false)} />}
+      </>
+    );
   }
 
   return (

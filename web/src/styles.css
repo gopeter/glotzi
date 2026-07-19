@@ -45,6 +45,7 @@ input {
 .avatar { font-size: 28px; width: 48px; height: 48px; border-radius: 50%; background: var(--card); flex-shrink: 0; }
 .search { flex: 1; min-width: 100px; }
 .gear { font-size: 22px; opacity: 0.6; }
+.gear-float { position: fixed; top: 14px; right: 14px; z-index: 10; }
 .chip { background: var(--card); border-radius: 999px; padding: 8px 14px; font-size: 14px; white-space: nowrap; }
 .chip-on { background: var(--accent); color: #1e1b4b; font-weight: 700; }
 .badge { background: var(--accent); color: #1e1b4b; border-radius: 8px; padding: 2px 8px; font-size: 12px; font-weight: 700; }
