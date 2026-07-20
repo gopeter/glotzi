@@ -44,6 +44,9 @@ function processQueue() {
   const out = videoFile(id);
   const args = [
     '--no-playlist',
+    // yt-dlp needs a JS runtime for YouTube's signature challenges;
+    // only deno is enabled by default, but the container ships Node.
+    '--js-runtimes', 'node',
     '-S', `res:${MAX_HEIGHT},+codec:avc:m4a`,
     '--merge-output-format', 'mp4',
     '--no-progress',
