@@ -27,6 +27,9 @@ export function enqueue(id) {
     q.setStatus.run({ id, status: 'ready', error: '' });
     return;
   }
+  // Re-queued videos (e.g. after an error) go back to pending so the
+  // status counts reflect reality.
+  q.setStatus.run({ id, status: 'pending', error: '' });
   queue.push(id);
   processQueue();
 }

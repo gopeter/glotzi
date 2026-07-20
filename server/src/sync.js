@@ -229,6 +229,9 @@ export async function syncEntry(entry) {
 }
 
 let syncing = false;
+export function isSyncing() {
+  return syncing;
+}
 export async function syncAll() {
   if (syncing) return { skipped: true };
   syncing = true;

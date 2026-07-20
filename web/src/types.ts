@@ -26,6 +26,7 @@ export interface WhitelistEntry {
 
 export interface ServerStatus {
   downloader: { current: string | null; queued: number; queue: string[] };
+  sync_running: boolean;
   counts: { total: number; ready: number; pending: number; downloading: number; error: number };
   errors: { id: string; title: string; error: string }[];
   media_bytes: number;

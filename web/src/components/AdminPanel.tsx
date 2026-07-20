@@ -207,6 +207,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
             <h3>Server</h3>
             <p className="hint">
               {status.counts.ready} von {status.counts.total} Videos fertig
+              {status.sync_running && ' – Sync läuft…'}
               {status.counts.downloading > 0 && ` – lädt gerade (${status.downloader.queued} in Warteschlange)`}
               {status.counts.error > 0 && ` – ${status.counts.error} Fehler`}
               <br />
@@ -220,7 +221,13 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
                 ))}
               </details>
             )}
-            <button className="chip" onClick={() => triggerSync(pin)}>Jetzt synchronisieren</button>
+            <button
+              className="chip"
+              disabled={status.sync_running}
+              onClick={async () => { await triggerSync(pin); refresh(pin); }}
+            >
+              {status.sync_running ? 'Sync läuft…' : 'Jetzt synchronisieren'}
+            </button>
           </section>
         )}
       </div>

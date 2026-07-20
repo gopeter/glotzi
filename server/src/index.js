@@ -3,7 +3,7 @@ import fastifyStatic from '@fastify/static';
 import path from 'node:path';
 import fs from 'node:fs';
 import { db, q, MEDIA_DIR } from './db.js';
-import { parseWhitelistUrl, syncEntry, syncAll, entryTitle } from './sync.js';
+import { parseWhitelistUrl, syncEntry, syncAll, entryTitle, isSyncing } from './sync.js';
 import { enqueueMissing, getStatus, deleteMedia, videoFile } from './downloader.js';
 
 const PORT = Number(process.env.PORT || 8080);
@@ -151,7 +151,11 @@ app.register(async (admin) => {
     return { ok: true, removed_videos: videos.length };
   });
 
-  admin.post('/api/sync', async () => syncAll());
+  admin.post('/api/sync', () => {
+    // Fire and forget – a full sync can take minutes.
+    syncAll().catch((e) => console.error('Sync failed:', e.message));
+    return { started: true };
+  });
 
   admin.get('/api/status', () => {
     const all = q.allVideos.all();
@@ -165,6 +169,7 @@ app.register(async (admin) => {
     } catch { /* ignore */ }
     return {
       downloader: getStatus(),
+      sync_running: isSyncing(),
       counts: {
         total: all.length,
         ready: by('ready').length,
