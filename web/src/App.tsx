@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Profile, Video } from './types';
 import { loadVideos } from './api';
-import { listOfflineIds, storageEstimate } from './db';
+import { adoptLegacyDownloads, listOfflineCandidates, listOfflineIds, storageEstimate } from './db';
 import { fmtBytes } from './format';
 import { buildIndex, search } from './search';
 import ProfileSelect from './components/ProfileSelect';
@@ -24,8 +24,10 @@ export default function App() {
   const [freeBytes, setFreeBytes] = useState(0);
 
   const refresh = useCallback(async () => {
+    const candidates = await listOfflineCandidates();
+    const { videos: list, online: isOnline } = await loadVideos(candidates);
+    await adoptLegacyDownloads(list); // verify pre-marker downloads instead of discarding them
     const offlineIds = await listOfflineIds();
-    const { videos: list, online: isOnline } = await loadVideos(offlineIds);
     const withFlags = list.map((v) => ({ ...v, offline: offlineIds.has(v.id) }));
     setVideos(withFlags);
     setOnline(isOnline);
