@@ -5,6 +5,7 @@ export interface Video {
   channel: string;
   duration: number; // seconds
   published: string;
+  size: number; // bytes on the server
   thumb: string;
   src: string;
   allowed_profiles: number[]; // empty = visible to all profiles

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Profile, Video } from './types';
 import { loadVideos } from './api';
-import { listOfflineIds } from './db';
+import { listOfflineIds, storageEstimate } from './db';
+import { fmtBytes } from './format';
 import { buildIndex, search } from './search';
 import ProfileSelect from './components/ProfileSelect';
 import VideoGrid from './components/VideoGrid';
@@ -20,6 +21,7 @@ export default function App() {
   const [playing, setPlaying] = useState<Video | null>(null);
   const [showAdmin, setShowAdmin] = useState(false);
   const [offlineOnly, setOfflineOnly] = useState(false);
+  const [freeBytes, setFreeBytes] = useState(0);
 
   const refresh = useCallback(async () => {
     const offlineIds = await listOfflineIds();
@@ -29,6 +31,8 @@ export default function App() {
     setOnline(isOnline);
     if (!isOnline) setOfflineOnly(true);
     buildIndex(withFlags);
+    const est = await storageEstimate();
+    setFreeBytes(Math.max(0, (est.quota ?? 0) - (est.usage ?? 0)));
   }, []);
 
   useEffect(() => {
@@ -94,6 +98,10 @@ export default function App() {
           ⚙️
         </button>
       </header>
+
+      {freeBytes > 0 && (
+        <p className="storage-line">💾 Noch ca. {fmtBytes(freeBytes)} frei für Downloads</p>
+      )}
 
       <VideoGrid videos={visible} onPlay={setPlaying} onChanged={refresh} online={online} />
 

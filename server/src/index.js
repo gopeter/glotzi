@@ -4,7 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { db, q, MEDIA_DIR } from './db.js';
 import { parseWhitelistUrl, syncEntry, syncAll, entryTitle } from './sync.js';
-import { enqueueMissing, getStatus, deleteMedia } from './downloader.js';
+import { enqueueMissing, getStatus, deleteMedia, videoFile } from './downloader.js';
 
 const PORT = Number(process.env.PORT || 8080);
 const ADMIN_PIN = process.env.ADMIN_PIN || '1234';
@@ -48,17 +48,24 @@ app.get('/api/videos', () => {
     if (!assignments.has(a.whitelist_id)) assignments.set(a.whitelist_id, []);
     assignments.get(a.whitelist_id).push(a.profile_id);
   }
-  return q.readyVideos.all().map((v) => ({
-    id: v.id,
-    title: v.title,
-    description: v.description,
-    channel: v.channel,
-    duration: v.duration,
-    published: v.published,
-    thumb: `/media/thumbs/${v.id}.jpg`,
-    src: `/media/${v.id}.mp4`,
-    allowed_profiles: assignments.get(v.source_id) ?? [],
-  }));
+  return q.readyVideos.all().map((v) => {
+    let size = 0;
+    try {
+      size = fs.statSync(videoFile(v.id)).size;
+    } catch { /* file missing */ }
+    return {
+      id: v.id,
+      title: v.title,
+      description: v.description,
+      channel: v.channel,
+      duration: v.duration,
+      published: v.published,
+      size,
+      thumb: `/media/thumbs/${v.id}.jpg`,
+      src: `/media/${v.id}.mp4`,
+      allowed_profiles: assignments.get(v.source_id) ?? [],
+    };
+  });
 });
 
 app.get('/api/profiles', () => q.allProfiles.all());

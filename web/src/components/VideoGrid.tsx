@@ -1,15 +1,7 @@
 import { useState } from 'react';
 import type { Video } from '../types';
 import { saveOffline, removeOffline } from '../db';
-
-function fmtDuration(s: number) {
-  if (!s) return '';
-  const m = Math.floor(s / 60);
-  const sec = s % 60;
-  return m >= 60
-    ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
-    : `${m}:${String(sec).padStart(2, '0')}`;
-}
+import { fmtBytes, fmtDuration } from '../format';
 
 export default function VideoGrid({
   videos,
@@ -58,7 +50,10 @@ export default function VideoGrid({
             <div className="card-body">
               <div className="card-text">
                 <div className="card-title">{v.title}</div>
-                <div className="card-channel">{v.channel}</div>
+                <div className="card-channel">
+                  {v.channel}
+                  {v.size > 0 && !v.offline && ` · ${fmtBytes(v.size)}`}
+                </div>
               </div>
               {dl !== undefined ? (
                 <div className="dl-progress">
