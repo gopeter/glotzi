@@ -28,10 +28,20 @@ async function opfsRoot() {
   return navigator.storage.getDirectory();
 }
 
-export async function requestPersistentStorage() {
+export async function requestPersistentStorage(): Promise<boolean> {
   try {
-    await navigator.storage?.persist?.();
-  } catch { /* ignore */ }
+    return (await navigator.storage?.persist?.()) ?? false;
+  } catch {
+    return false;
+  }
+}
+
+export async function isPersisted(): Promise<boolean> {
+  try {
+    return (await navigator.storage?.persisted?.()) ?? false;
+  } catch {
+    return false;
+  }
 }
 
 export async function storageEstimate() {
@@ -63,6 +73,17 @@ export async function saveOffline(video: Video, onProgress: (p: number) => void)
   } catch { /* not supported or not allowed – fine */ }
 
   try {
+    // Don't fill storage to the brim – disk pressure is exactly what makes
+    // browsers evict the whole origin. Keep a safety margin.
+    if (video.size > 0) {
+      const est = await storageEstimate();
+      const free = (est.quota ?? 0) - (est.usage ?? 0);
+      const MARGIN = 300 * 1024 ** 2; // 300 MB headroom
+      if (free > 0 && free < video.size + MARGIN) {
+        throw new Error('Nicht genug Speicherplatz – bitte erst andere Videos löschen');
+      }
+    }
+
     const res = await fetch(video.src);
     if (!res.ok || !res.body) throw new Error(`Download fehlgeschlagen (${res.status})`);
     const total = Number(res.headers.get('content-length') || 0) || video.size || 0;

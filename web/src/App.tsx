@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Profile, Video } from './types';
 import { loadVideos } from './api';
-import { adoptLegacyDownloads, listOfflineCandidates, listOfflineIds, storageEstimate } from './db';
+import {
+  adoptLegacyDownloads, isPersisted, listOfflineCandidates, listOfflineIds,
+  requestPersistentStorage, storageEstimate,
+} from './db';
 import { fmtBytes } from './format';
 import { buildIndex, search } from './search';
 import ProfileSelect from './components/ProfileSelect';
@@ -22,6 +25,7 @@ export default function App() {
   const [showAdmin, setShowAdmin] = useState(false);
   const [offlineOnly, setOfflineOnly] = useState(false);
   const [freeBytes, setFreeBytes] = useState(0);
+  const [persisted, setPersisted] = useState(true);
 
   const refresh = useCallback(async () => {
     const candidates = await listOfflineCandidates();
@@ -35,6 +39,8 @@ export default function App() {
     buildIndex(withFlags);
     const est = await storageEstimate();
     setFreeBytes(Math.max(0, (est.quota ?? 0) - (est.usage ?? 0)));
+    // Ask again on every load – engagement heuristics may grant it later.
+    setPersisted((await isPersisted()) || (await requestPersistentStorage()));
   }, []);
 
   useEffect(() => {
@@ -103,6 +109,12 @@ export default function App() {
 
       {freeBytes > 0 && (
         <p className="storage-line">💾 Noch ca. {fmtBytes(freeBytes)} frei für Downloads</p>
+      )}
+      {!persisted && (
+        <p className="storage-warning">
+          ⚠️ Der Browser schützt die Downloads nicht dauerhaft und kann sie bei Speichermangel
+          löschen. Tipp: App zum Home-Bildschirm hinzufügen und Gerätespeicher nicht ganz füllen.
+        </p>
       )}
 
       <VideoGrid videos={visible} onPlay={setPlaying} onChanged={refresh} online={online} />

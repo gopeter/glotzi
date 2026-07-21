@@ -44,9 +44,15 @@ GLOTZI_API=https://glotzi.yourdomain.tld npm run dev   # frontend at localhost:5
 
 Hot reload against your running instance — no build, no deploy. Omit `GLOTZI_API` to proxy to a locally running server instead (`cd server && npm install && DATA_DIR=../data ADMIN_PIN=1234 node src/index.js`, needs yt-dlp + ffmpeg in PATH). The service worker is disabled on localhost; secure-context APIs (OPFS etc.) work there without HTTPS.
 
+## Android APK (Fire tablet)
+
+A Capacitor shell ships the app as a sideloadable APK — app-owned storage (no browser eviction of downloads), real app icon, Amazon-Kids-profile capable. Build it via GitHub Actions or locally: see [docs/APK.md](docs/APK.md).
+
 ## Roadmap
 
-- [ ] Capacitor APK for Fire tablets (Amazon Kids profile compatibility)
+- [x] Capacitor APK for Fire tablets
+- [ ] Amazon Appstore submission (official Kids profile support)
+- [ ] Custom APK app icon
 - [ ] Screen time limits / bedtime mode
 - [ ] English UI (currently German)
 
