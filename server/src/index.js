@@ -4,7 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { db, q, MEDIA_DIR } from './db.js';
 import { parseWhitelistUrl, syncEntry, syncAll, entryTitle, isSyncing, defaultLimit } from './sync.js';
-import { enqueueMissing, getStatus, deleteMedia, videoFile, updateYtdlp } from './downloader.js';
+import { enqueueMissing, getStatus, deleteMedia, videoFile, updateYtdlp, recoverInterrupted } from './downloader.js';
 
 const PORT = Number(process.env.PORT || 8080);
 const ADMIN_PIN = process.env.ADMIN_PIN || '1234';
@@ -210,6 +210,7 @@ app.register(async (admin) => {
 
 // --- start ---
 app.listen({ port: PORT, host: '0.0.0.0' }).then(() => {
+  recoverInterrupted();
   updateYtdlp(); // downloads wait for it
   enqueueMissing();
   setTimeout(() => syncAll().catch((e) => console.error(e)), 10_000);

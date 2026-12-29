@@ -73,6 +73,7 @@ export const q = {
   readyVideos: db.prepare("SELECT * FROM videos WHERE status = 'ready' ORDER BY added_at DESC"),
   getVideo: db.prepare('SELECT * FROM videos WHERE id = ?'),
   videosBySource: db.prepare('SELECT * FROM videos WHERE source_id = ?'),
+  downloadingVideos: db.prepare("SELECT * FROM videos WHERE status = 'downloading'"),
   pendingVideos: db.prepare("SELECT * FROM videos WHERE status IN ('pending','error')"),
   upsertVideo: db.prepare(`
     INSERT INTO videos (id, title, description, channel, duration, source_id, published)

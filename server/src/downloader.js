@@ -35,6 +35,26 @@ export function enqueue(id) {
   processQueue();
 }
 
+// yt-dlp's working files, e.g. <id>.mp4.part, <id>.f137.mp4, <id>.temp.mp4 –
+// but never a finished <id>.mp4.
+const LEFTOVER_RE = /^[\w-]{11}\.(?!mp4$)/;
+
+/** Clean up after a restart in the middle of a download. Call once on startup,
+ *  before anything is enqueued. */
+export function recoverInterrupted() {
+  for (const v of q.downloadingVideos.all()) {
+    // The file may exist but lack its final fix-up – better load it again.
+    fs.rmSync(videoFile(v.id), { force: true });
+    q.setStatus.run({ id: v.id, status: 'pending', error: '' });
+    console.log(`Unterbrochener Download wird neu gestartet: ${v.id}`);
+  }
+  for (const entry of fs.readdirSync(MEDIA_DIR, { withFileTypes: true })) {
+    if (entry.isFile() && LEFTOVER_RE.test(entry.name)) {
+      fs.rmSync(path.join(MEDIA_DIR, entry.name), { force: true });
+    }
+  }
+}
+
 export function enqueueMissing() {
   for (const vid of q.pendingVideos.all()) enqueue(vid.id);
 }
