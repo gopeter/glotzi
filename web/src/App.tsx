@@ -134,61 +134,65 @@ export default function App() {
   }
 
   return (
-    <div className="app">
+    <>
       <header className="topbar">
-        <button
-          className="avatar"
-          title="Profil wechseln"
-          onClick={() => { localStorage.removeItem('glotzi.profile'); setProfile(null); }}
-        >
-          {profile.emoji}
-        </button>
-        <input
-          className="search"
-          type="search"
-          placeholder="Suchen…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        {!online && <span className="badge offline-badge">Offline</span>}
-        <button
-          className={`chip chip-icon ${offlineOnly ? 'chip-on' : ''}`}
-          onClick={() => { autoOffline.current = false; setOfflineOnly((v) => !v); }}
-          title="Nur heruntergeladene Videos zeigen"
-        >
-          <DownloadIcon /> Gespeichert
-        </button>
-        <button className="gear" title="Elternbereich" onClick={() => setShowAdmin(true)}>
-          ⚙️
-        </button>
+        <div className="topbar-inner">
+          <button
+            className="avatar"
+            title="Profil wechseln"
+            onClick={() => { localStorage.removeItem('glotzi.profile'); setProfile(null); }}
+          >
+            {profile.emoji}
+          </button>
+          <input
+            className="search"
+            type="search"
+            placeholder="Suchen…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {!online && <span className="badge offline-badge">Offline</span>}
+          <button
+            className={`chip chip-icon ${offlineOnly ? 'chip-on' : ''}`}
+            onClick={() => { autoOffline.current = false; setOfflineOnly((v) => !v); }}
+            title="Nur heruntergeladene Videos zeigen"
+          >
+            <DownloadIcon /> Gespeichert
+          </button>
+          <button className="gear" title="Elternbereich" onClick={() => setShowAdmin(true)}>
+            ⚙️
+          </button>
+        </div>
       </header>
 
-      {freeBytes > 0 && (
-        <p className="storage-line"><span className="ico">💾</span>Noch ca. {fmtBytes(freeBytes)} frei für Downloads</p>
-      )}
-      {!persisted && (
-        <p className="storage-warning">
-          <span className="ico">⚠️</span>Der Browser schützt die Downloads nicht dauerhaft und kann sie bei Speichermangel
-          löschen. Tipp: App zum Home-Bildschirm hinzufügen und Gerätespeicher nicht ganz füllen.
-        </p>
-      )}
+      <main className="app">
+        {freeBytes > 0 && (
+          <p className="storage-line"><span className="ico">💾</span>Noch ca. {fmtBytes(freeBytes)} frei für Downloads</p>
+        )}
+        {!persisted && (
+          <p className="storage-warning">
+            <span className="ico">⚠️</span>Der Browser schützt die Downloads nicht dauerhaft und kann sie bei Speichermangel
+            löschen. Tipp: App zum Home-Bildschirm hinzufügen und Gerätespeicher nicht ganz füllen.
+          </p>
+        )}
 
-      <VideoGrid videos={visible} onPlay={setPlaying} onSaved={onSaved} onRemove={onRemove} online={online} />
+        <VideoGrid videos={visible} onPlay={setPlaying} onSaved={onSaved} onRemove={onRemove} online={online} />
 
-      {visible.length === 0 && (
-        <p className="empty">
-          {!loaded
-            ? 'Videos werden geladen…'
-            : videos.length === 0
-            ? online
-              ? 'Noch keine Videos – im Elternbereich (⚙️) Videos, Playlists oder Kanäle hinzufügen.'
-              : 'Keine Videos gespeichert. Zuhause im WLAN Videos herunterladen (⬇), dann klappt es auch unterwegs.'
-            : 'Nichts gefunden.'}
-        </p>
-      )}
+        {visible.length === 0 && (
+          <p className="empty">
+            {!loaded
+              ? 'Videos werden geladen…'
+              : videos.length === 0
+              ? online
+                ? 'Noch keine Videos – im Elternbereich (⚙️) Videos, Playlists oder Kanäle hinzufügen.'
+                : 'Keine Videos gespeichert. Zuhause im WLAN Videos herunterladen (⬇), dann klappt es auch unterwegs.'
+              : 'Nichts gefunden.'}
+          </p>
+        )}
+      </main>
 
       {playing && <Player video={playing} onClose={() => setPlaying(null)} />}
       {showAdmin && <AdminPanel onClose={() => { setShowAdmin(false); refresh(); }} />}
-    </div>
+    </>
   );
 }
