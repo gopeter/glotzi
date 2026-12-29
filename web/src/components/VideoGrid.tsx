@@ -1,77 +1,66 @@
-import { useState } from 'react';
+import { memo } from 'react';
 import type { Video } from '../types';
-import { saveOffline, removeOffline } from '../db';
+import { startDownload, useDownloadProgress } from '../downloads';
 import { fmtBytes, fmtDuration } from '../format';
 
-export default function VideoGrid({
-  videos,
-  onPlay,
-  onChanged,
-  online,
-}: {
-  videos: Video[];
+interface CardActions {
   onPlay: (v: Video) => void;
-  onChanged: () => void;
+  onSaved: (id: string) => void;
+  onRemove: (id: string) => void;
   online: boolean;
-}) {
-  const [progress, setProgress] = useState<Record<string, number>>({});
+}
 
-  const download = async (v: Video) => {
-    setProgress((p) => ({ ...p, [v.id]: 0 }));
-    try {
-      await saveOffline(v, (p) => setProgress((prev) => ({ ...prev, [v.id]: p })));
-    } catch (e) {
-      alert(`Download fehlgeschlagen: ${(e as Error).message}`);
-    } finally {
-      setProgress((p) => {
-        const { [v.id]: _drop, ...rest } = p;
-        return rest;
-      });
-      onChanged();
-    }
-  };
+const VideoCard = memo(function VideoCard({
+  video: v, onPlay, onSaved, onRemove, online,
+}: CardActions & { video: Video }) {
+  const dl = useDownloadProgress(v.id);
+  const loading = dl !== undefined && !v.offline;
+  return (
+    <div className="card">
+      <button className="thumb-wrap" onClick={() => onPlay(v)}>
+        <img className="thumb" src={v.thumb} alt="" loading="lazy" decoding="async" />
+        <span className="duration">{fmtDuration(v.duration)}</span>
+        <span className="play-overlay">▶</span>
+      </button>
+      <div className="card-body">
+        <div className="card-text">
+          <div className="card-title">{v.title}</div>
+          <div className="card-channel">
+            {loading ? (
+              dl < 0 ? 'Download startet…' : `Wird gespeichert… ${dl}%`
+            ) : (
+              <>
+                {v.channel}
+                {v.size > 0 && !v.offline && ` · ${fmtBytes(v.size)}`}
+              </>
+            )}
+          </div>
+        </div>
+        {loading ? (
+          <div
+            className={`dl-ring ${dl < 0 ? 'dl-waiting' : ''}`}
+            style={{ '--p': `${dl < 0 ? 25 : dl}%` } as React.CSSProperties}
+            role="progressbar"
+            aria-valuenow={dl < 0 ? undefined : dl}
+          />
+        ) : v.offline ? (
+          <button className="dl-btn dl-done" title="Vom Gerät löschen" onClick={() => onRemove(v.id)}>
+            ✓
+          </button>
+        ) : online ? (
+          <button className="dl-btn" title="Für unterwegs speichern" onClick={() => startDownload(v, onSaved)}>
+            ⬇
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+});
 
-  const remove = async (v: Video) => {
-    await removeOffline(v.id);
-    onChanged();
-  };
-
+export default function VideoGrid({ videos, ...actions }: CardActions & { videos: Video[] }) {
   return (
     <div className="grid">
-      {videos.map((v) => {
-        const dl = progress[v.id];
-        return (
-          <div key={v.id} className="card">
-            <button className="thumb-wrap" onClick={() => onPlay(v)}>
-              <img className="thumb" src={v.thumb} alt="" loading="lazy" />
-              <span className="duration">{fmtDuration(v.duration)}</span>
-              <span className="play-overlay">▶</span>
-            </button>
-            <div className="card-body">
-              <div className="card-text">
-                <div className="card-title">{v.title}</div>
-                <div className="card-channel">
-                  {v.channel}
-                  {v.size > 0 && !v.offline && ` · ${fmtBytes(v.size)}`}
-                </div>
-              </div>
-              {dl !== undefined ? (
-                <div className="dl-progress">
-                  {dl >= 0 ? `${Math.round(dl * 100)}%` : '…'}
-                </div>
-              ) : v.offline ? (
-                <button className="dl-btn dl-done" title="Vom Gerät löschen" onClick={() => remove(v)}>
-                  ✓
-                </button>
-              ) : online ? (
-                <button className="dl-btn" title="Für unterwegs speichern" onClick={() => download(v)}>
-                  ⬇
-                </button>
-              ) : null}
-            </div>
-          </div>
-        );
-      })}
+      {videos.map((v) => <VideoCard key={v.id} video={v} {...actions} />)}
     </div>
   );
 }

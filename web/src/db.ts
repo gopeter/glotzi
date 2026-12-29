@@ -53,6 +53,7 @@ export async function storageEstimate() {
 }
 
 async function opfsFileSize(id: string): Promise<number> {
+  if (!hasOPFS) return 0;
   try {
     const root = await opfsRoot();
     const fh = await root.getFileHandle(`${id}.mp4`);
@@ -62,16 +63,18 @@ async function opfsFileSize(id: string): Promise<number> {
   }
 }
 
+/** Downloads in progress – their unfinished files must survive verifyOffline(). */
+const saving = new Set<string>();
+
 /** Download a video and store it locally. onProgress: 0..1 (or -1 if unknown).
  *  Only marks the download as complete after verifying the byte count –
  *  interrupted downloads (sleep, connection loss) are cleaned up. */
 export async function saveOffline(video: Video, onProgress: (p: number) => void): Promise<void> {
   // Keep the device awake while downloading (best effort; needs a visible page).
-  let wakeLock: WakeLockSentinel | null = null;
-  try {
-    wakeLock = (await navigator.wakeLock?.request?.('screen')) ?? null;
-  } catch { /* not supported or not allowed – fine */ }
+  // Not awaited: the download must not wait for it.
+  const wakeLock = navigator.wakeLock?.request?.('screen').catch(() => null);
 
+  saving.add(video.id);
   try {
     // Don't fill storage to the brim – disk pressure is exactly what makes
     // browsers evict the whole origin. Keep a safety margin.
@@ -114,19 +117,38 @@ export async function saveOffline(video: Video, onProgress: (p: number) => void)
       }
       await db.done.put({ id: video.id, size: onDisk });
     } else {
-      const blob = await res.blob();
+      // Read in chunks (not res.blob()) to report progress. Chunks are folded
+      // into blobs regularly so a whole video never piles up in JS memory.
+      const parts: Blob[] = [];
+      let chunks: BlobPart[] = [];
+      let pending = 0;
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        pending += value.byteLength;
+        received += value.byteLength;
+        if (pending > 8 * 1024 ** 2) {
+          parts.push(new Blob(chunks));
+          chunks = [];
+          pending = 0;
+        }
+        onProgress(total ? received / total : -1);
+      }
+      const blob = new Blob([...parts, ...chunks], { type: 'video/mp4' });
       if (total > 0 && blob.size !== total) {
         throw new Error('Unvollständig – bitte erneut laden');
       }
       await db.files.put({ id: video.id, blob });
       await db.done.put({ id: video.id, size: blob.size });
-      onProgress(1);
     }
   } catch (e) {
     await removeOffline(video.id); // clean up partial data
     throw e;
   } finally {
-    try { await wakeLock?.release(); } catch { /* ignore */ }
+    saving.delete(video.id);
+    wakeLock?.then((lock) => lock?.release()).catch(() => {});
   }
 }
 
@@ -155,68 +177,68 @@ export async function removeOffline(id: string): Promise<void> {
   await db.files.delete(id);
 }
 
+/** Names (= video ids) of all local OPFS files, without opening them. */
+async function opfsIds(): Promise<Set<string>> {
+  const ids = new Set<string>();
+  if (!hasOPFS) return ids;
+  try {
+    const root = await opfsRoot();
+    // @ts-expect-error async iterator is typed loosely in some TS lib versions
+    for await (const [name] of root.entries()) {
+      if (name.endsWith('.mp4')) ids.add(name.replace(/\.mp4$/, ''));
+    }
+  } catch { /* ignore */ }
+  return ids;
+}
+
+const keysOf = async (table: Table<unknown, string>) =>
+  new Set(await table.toCollection().primaryKeys());
+
 /** All ids that have any local data (markers, blobs, OPFS files) – no
  *  verification or cleanup. Used to know which videos to keep in the local
  *  mirror before adoption/verification runs. */
 export async function listOfflineCandidates(): Promise<Set<string>> {
-  const ids = new Set<string>();
-  for (const m of await db.done.toArray()) ids.add(m.id);
-  for (const f of await db.files.toArray()) ids.add(f.id);
-  if (hasOPFS) {
-    try {
-      const root = await opfsRoot();
-      // @ts-expect-error async iterator is typed loosely in some TS lib versions
-      for await (const [name] of root.entries()) {
-        if (name.endsWith('.mp4')) ids.add(name.replace(/\.mp4$/, ''));
-      }
-    } catch { /* ignore */ }
-  }
-  return ids;
+  const [done, files, opfs] = await Promise.all([keysOf(db.done), keysOf(db.files), opfsIds()]);
+  return new Set([...done, ...files, ...opfs]);
 }
 
-/** One-time adoption of downloads made before completion markers existed:
- *  if the local file size matches the server-reported size exactly, the
- *  download is verifiably complete – add the marker instead of deleting. */
-export async function adoptLegacyDownloads(videos: Video[]): Promise<void> {
+/** Ids of downloaded videos according to their markers. Fast – the files
+ *  themselves are checked by verifyOffline() in the background. */
+export function listOfflineIds(): Promise<Set<string>> {
+  return keysOf(db.done);
+}
+
+/** Check that local files still match their markers. Stale markers and orphaned
+ *  partials are cleaned up; complete downloads made before markers existed are
+ *  adopted. Opens every local file, so never let the UI wait for it.
+ *  Returns true if any marker changed. */
+export async function verifyOffline(videos: Video[]): Promise<boolean> {
+  let changed = false;
+  const localSize = async (id: string) =>
+    (await opfsFileSize(id)) || ((await db.files.get(id))?.blob.size ?? 0);
+
+  // Adopt: if the local size matches the server-reported size exactly, the
+  // download is verifiably complete. (Blobs are only stored when complete.)
+  const [done, files, opfs] = await Promise.all([keysOf(db.done), keysOf(db.files), opfsIds()]);
   for (const v of videos) {
-    if (await db.done.get(v.id)) continue;
-    const row = await db.files.get(v.id);
-    if (row) {
-      // Blob fallback: blobs are only ever stored after a complete download.
-      await db.done.put({ id: v.id, size: row.blob.size });
-      continue;
-    }
-    if (!hasOPFS) continue;
-    const size = await opfsFileSize(v.id);
-    if (size > 0 && (v.size ? size === v.size : true)) {
+    if (done.has(v.id) || saving.has(v.id) || !(files.has(v.id) || opfs.has(v.id))) continue;
+    const size = await localSize(v.id);
+    if (size > 0 && (files.has(v.id) || !v.size || size === v.size)) {
       await db.done.put({ id: v.id, size });
+      changed = true;
     }
   }
-}
 
-/** Ids of fully downloaded videos. Verifies files still exist and match the
- *  recorded size; stale markers and orphaned partials are cleaned up. */
-export async function listOfflineIds(): Promise<Set<string>> {
-  const ids = new Set<string>();
   for (const marker of await db.done.toArray()) {
-    const size = hasOPFS ? await opfsFileSize(marker.id) : (await db.files.get(marker.id))?.blob.size ?? 0;
-    if (size > 0 && size === marker.size) {
-      ids.add(marker.id);
-    } else {
-      await removeOffline(marker.id);
-    }
+    if ((await localSize(marker.id)) === marker.size || saving.has(marker.id)) continue;
+    await removeOffline(marker.id);
+    changed = true;
   }
+
   // Orphaned OPFS partials without marker (e.g. crashed mid-download): delete.
-  if (hasOPFS) {
-    try {
-      const root = await opfsRoot();
-      // @ts-expect-error async iterator is typed loosely in some TS lib versions
-      for await (const [name] of root.entries()) {
-        if (name.endsWith('.mp4') && !ids.has(name.replace(/\.mp4$/, ''))) {
-          try { await root.removeEntry(name); } catch { /* ignore */ }
-        }
-      }
-    } catch { /* ignore */ }
+  for (const id of await opfsIds()) {
+    if (saving.has(id) || (await db.done.get(id)) || saving.has(id)) continue;
+    await removeOffline(id);
   }
-  return ids;
+  return changed;
 }

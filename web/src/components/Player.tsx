@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { Video } from '../types';
 import { getOfflineUrl } from '../db';
+import { useScrollLock } from '../useScrollLock';
 
 export default function Player({ video, onClose }: { video: Video; onClose: () => void }) {
+  useScrollLock();
   const [src, setSrc] = useState<string | null>(null);
   const [isLocal, setIsLocal] = useState(false);
 
@@ -35,6 +37,7 @@ export default function Player({ video, onClose }: { video: Video; onClose: () =
         <video
           className="player-video"
           src={src}
+          poster={video.thumb}
           controls
           autoPlay
           playsInline

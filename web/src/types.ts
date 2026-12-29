@@ -10,6 +10,7 @@ export interface Video {
   src: string;
   allowed_profiles: number[]; // empty = visible to all profiles
   offline?: boolean; // client-side flag
+  position?: number; // list order, only in the local copy
 }
 
 export interface WhitelistEntry {

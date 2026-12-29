@@ -5,8 +5,16 @@ import {
   removeProfile, removeWhitelist, setEntryLimit, setEntryProfiles, triggerSync,
 } from '../api';
 import { storageEstimate } from '../db';
+import { useScrollLock } from '../useScrollLock';
 
 const PROFILE_EMOJIS = ['🦄', '🦖', '🐼', '🚀', '🐙', '🦊', '🌈', '⚽'];
+
+function youtubeUrl({ type, yt_id }: WhitelistEntry) {
+  const id = encodeURIComponent(yt_id);
+  if (type === 'playlist') return `https://www.youtube.com/playlist?list=${id}`;
+  if (type === 'channel') return `https://www.youtube.com/channel/${id}`;
+  return `https://www.youtube.com/watch?v=${id}`;
+}
 
 const LIMITS = [5, 10, 20, 30, 50, 100];
 
@@ -19,6 +27,7 @@ function fmtBytes(n: number) {
 const TYPE_LABEL = { video: 'Video', playlist: 'Playlist', channel: 'Kanal' } as const;
 
 export default function AdminPanel({ onClose }: { onClose: () => void }) {
+  useScrollLock();
   const [pin, setPin] = useState('');
   const [authed, setAuthed] = useState(false);
   const [error, setError] = useState('');
@@ -171,7 +180,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
           <div className="profile-admin-list">
             {profiles.map((p) => (
               <span key={p.id} className="chip profile-chip">
-                {p.emoji} {p.name}
+                <span><span className="ico">{p.emoji}</span>{p.name}</span>
                 <button className="wl-del" title="Profil löschen" onClick={() => deleteProfile(p)}>✕</button>
               </span>
             ))}
@@ -196,7 +205,11 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
             <div key={e.id} className="wl-block">
               <div className="wl-row">
                 <span className="badge">{TYPE_LABEL[e.type]}</span>
-                <span className="wl-title">{e.title || e.yt_id}</span>
+                <span className="wl-title">
+                  <a href={youtubeUrl(e)} target="_blank" rel="noopener noreferrer" title="Auf YouTube öffnen">
+                    {e.title || e.yt_id}
+                  </a>
+                </span>
                 <span className="wl-count">{e.video_count} Videos</span>
                 <button className="wl-del" onClick={() => remove(e)}>🗑</button>
               </div>
@@ -219,13 +232,13 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
                       title={`Für ${p.name} ${e.profiles.includes(p.id) ? 'ausblenden' : 'freigeben'}`}
                       onClick={() => toggleProfile(e, p.id)}
                     >
-                      {p.emoji} {p.name}
+                      <span className="ico">{p.emoji}</span>{p.name}
                     </button>
                   ))}
                   {e.profiles.length === 0 && <span className="wl-count">für alle sichtbar</span>}
                 </div>
               )}
-              {e.last_error && <p className="error wl-error">⚠ {e.last_error}</p>}
+              {e.last_error && <p className="error wl-error"><span className="ico">⚠️</span>{e.last_error}</p>}
             </div>
           ))}
           {entries.length === 0 && <p className="hint">Noch nichts auf der Whitelist.</p>}

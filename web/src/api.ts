@@ -1,12 +1,27 @@
 import type { Video, WhitelistEntry, ServerStatus, Profile } from './types';
 import { db } from './db';
 
+/** fetch() that gives up after a few seconds. Without VPN the server is often not
+ *  refusing but just silent – then we want the local copy, not a minute of waiting. */
+async function fetchJson<T>(url: string, timeoutMs = 8000): Promise<T> {
+  // Only "false" is reliable: "true" just means some network is there, not that
+  // our server is reachable (e.g. no VPN) – that's what the timeout is for.
+  if (!navigator.onLine) throw new Error('offline');
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal });
+    if (!res.ok) throw new Error(String(res.status));
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Load profiles from the server; cache in localStorage for offline use. */
 export async function loadProfiles(): Promise<Profile[]> {
   try {
-    const res = await fetch('/api/profiles');
-    if (!res.ok) throw new Error(String(res.status));
-    const profiles: Profile[] = await res.json();
+    const profiles = await fetchJson<Profile[]>('/api/profiles');
     localStorage.setItem('glotzi.profileCache', JSON.stringify(profiles));
     return profiles;
   } catch {
@@ -15,24 +30,32 @@ export async function loadProfiles(): Promise<Profile[]> {
   }
 }
 
+/** The local copy of the video list, in the order the server sent it. */
+export async function loadLocalVideos(): Promise<Video[]> {
+  const rows = await db.videos.toArray();
+  return rows
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+    .map(({ position: _position, ...v }) => v);
+}
+
 /** Load the video list: online from the server (mirrored into Dexie), offline from Dexie.
  *  Videos stored offline on this device (keepIds) are kept even if the server
  *  no longer lists them (e.g. rotated out of a channel's most-recent window). */
 export async function loadVideos(keepIds: Set<string>): Promise<{ videos: Video[]; online: boolean }> {
   try {
-    const res = await fetch('/api/videos');
-    if (!res.ok) throw new Error(String(res.status));
-    const serverVideos: Video[] = await res.json();
+    const serverVideos = await fetchJson<Video[]>('/api/videos');
     const serverIds = new Set(serverVideos.map((v) => v.id));
-    const kept = (await db.videos.toArray()).filter(
+    const kept = (await loadLocalVideos()).filter(
       (v) => !serverIds.has(v.id) && keepIds.has(v.id)
     );
     const videos = [...serverVideos, ...kept];
-    await db.videos.clear();
-    await db.videos.bulkPut(videos);
+    await db.transaction('rw', db.videos, async () => {
+      await db.videos.clear();
+      await db.videos.bulkPut(videos.map((v, position) => ({ ...v, position })));
+    });
     return { videos, online: true };
   } catch {
-    return { videos: await db.videos.toArray(), online: false };
+    return { videos: await loadLocalVideos(), online: false };
   }
 }
 

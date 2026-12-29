@@ -23,33 +23,13 @@ self.addEventListener('fetch', (e) => {
   // Videos: never cache via SW (too large, dedicated offline mechanism)
   if (url.pathname.startsWith('/media/') && !url.pathname.startsWith('/media/thumbs/')) return;
 
-  // API: network first, cache as offline fallback
-  if (url.pathname.startsWith('/api/')) {
-    e.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res.ok && url.pathname === '/api/videos') {
-            const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => caches.match(req))
-    );
-    return;
-  }
+  // API: not cached here. The app keeps its own copy of the video list and has
+  // to notice when the server is unreachable.
+  if (url.pathname.startsWith('/api/')) return;
 
-  // Navigation: network first, fall back to cached shell
+  // Navigation: network first, fall back to the cached shell
   if (req.mode === 'navigate') {
-    e.respondWith(
-      fetch(req)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put('/', copy));
-          return res;
-        })
-        .catch(() => caches.match('/'))
-    );
+    e.respondWith(shell(req));
     return;
   }
 
@@ -68,3 +48,22 @@ self.addEventListener('fetch', (e) => {
     )
   );
 });
+
+/* Without VPN the server doesn't refuse, it just never answers – so after a few
+   seconds open the cached app instead of showing a blank screen. */
+async function shell(req) {
+  const cached = await caches.match('/');
+  const network = fetch(req);
+  if (cached) {
+    network.catch(() => {});
+    const timeout = new Promise((resolve) => setTimeout(resolve, 3000));
+    const res = await Promise.race([network, timeout]).catch(() => null);
+    if (!res?.ok) return cached;
+  }
+  const res = await network;
+  if (res.ok) {
+    const copy = res.clone();
+    caches.open(CACHE).then((c) => c.put('/', copy));
+  }
+  return res;
+}
