@@ -11,6 +11,7 @@ import ProfileSelect from './components/ProfileSelect';
 import VideoGrid from './components/VideoGrid';
 import Player from './components/Player';
 import AdminPanel from './components/AdminPanel';
+import { DownloadIcon } from './components/Icons';
 
 /** Apply offline flags, reusing unchanged video objects so their cards don't re-render. */
 function withFlags(list: Video[], offlineIds: Set<string>, prev: Video[]): Video[] {
@@ -151,11 +152,11 @@ export default function App() {
         />
         {!online && <span className="badge offline-badge">Offline</span>}
         <button
-          className={`chip ${offlineOnly ? 'chip-on' : ''}`}
+          className={`chip chip-icon ${offlineOnly ? 'chip-on' : ''}`}
           onClick={() => { autoOffline.current = false; setOfflineOnly((v) => !v); }}
           title="Nur heruntergeladene Videos zeigen"
         >
-          ⬇ Gespeichert
+          <DownloadIcon /> Gespeichert
         </button>
         <button className="gear" title="Elternbereich" onClick={() => setShowAdmin(true)}>
           ⚙️

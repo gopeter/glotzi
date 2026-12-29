@@ -1,7 +1,8 @@
 import { memo } from 'react';
 import type { Video } from '../types';
-import { startDownload, useDownloadProgress } from '../downloads';
+import { CANCELLING, WAITING, cancelDownload, startDownload, useDownloadProgress } from '../downloads';
 import { fmtBytes, fmtDuration } from '../format';
+import { CancelIcon, CheckIcon, DownloadIcon } from './Icons';
 
 interface CardActions {
   onPlay: (v: Video) => void;
@@ -15,6 +16,9 @@ const VideoCard = memo(function VideoCard({
 }: CardActions & { video: Video }) {
   const dl = useDownloadProgress(v.id);
   const loading = dl !== undefined && !v.offline;
+  const remove = () => {
+    if (confirm(`„${v.title}“ von diesem Gerät löschen?`)) onRemove(v.id);
+  };
   return (
     <div className="card">
       <button className="thumb-wrap" onClick={() => onPlay(v)}>
@@ -27,7 +31,9 @@ const VideoCard = memo(function VideoCard({
           <div className="card-title">{v.title}</div>
           <div className="card-channel">
             {loading ? (
-              dl < 0 ? 'Download startet…' : `Wird gespeichert… ${dl}%`
+              dl === CANCELLING ? 'Wird abgebrochen…'
+                : dl === WAITING ? 'Download startet…'
+                  : `Wird gespeichert… ${dl}%`
             ) : (
               <>
                 {v.channel}
@@ -37,19 +43,23 @@ const VideoCard = memo(function VideoCard({
           </div>
         </div>
         {loading ? (
-          <div
-            className={`dl-ring ${dl < 0 ? 'dl-waiting' : ''}`}
+          <button
+            className={`dl-btn dl-ring ${dl < 0 ? 'dl-waiting' : ''}`}
             style={{ '--p': `${dl < 0 ? 25 : dl}%` } as React.CSSProperties}
-            role="progressbar"
-            aria-valuenow={dl < 0 ? undefined : dl}
-          />
+            title="Download abbrechen"
+            aria-label="Download abbrechen"
+            disabled={dl === CANCELLING}
+            onClick={() => cancelDownload(v.id)}
+          >
+            <CancelIcon />
+          </button>
         ) : v.offline ? (
-          <button className="dl-btn dl-done" title="Vom Gerät löschen" onClick={() => onRemove(v.id)}>
-            ✓
+          <button className="dl-btn dl-done" title="Vom Gerät löschen" aria-label="Gespeichert – vom Gerät löschen" onClick={remove}>
+            <CheckIcon />
           </button>
         ) : online ? (
-          <button className="dl-btn" title="Für unterwegs speichern" onClick={() => startDownload(v, onSaved)}>
-            ⬇
+          <button className="dl-btn" title="Für unterwegs speichern" aria-label="Für unterwegs speichern" onClick={() => startDownload(v, onSaved)}>
+            <DownloadIcon />
           </button>
         ) : null}
       </div>

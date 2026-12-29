@@ -68,8 +68,13 @@ const saving = new Set<string>();
 
 /** Download a video and store it locally. onProgress: 0..1 (or -1 if unknown).
  *  Only marks the download as complete after verifying the byte count –
- *  interrupted downloads (sleep, connection loss) are cleaned up. */
-export async function saveOffline(video: Video, onProgress: (p: number) => void): Promise<void> {
+ *  interrupted downloads (sleep, connection loss, abort) are cleaned up. */
+export async function saveOffline(
+  video: Video, onProgress: (p: number) => void, signal: AbortSignal,
+): Promise<void> {
+  const checkAborted = () => {
+    if (signal.aborted) throw new DOMException('Abgebrochen', 'AbortError');
+  };
   // Keep the device awake while downloading (best effort; needs a visible page).
   // Not awaited: the download must not wait for it.
   const wakeLock = navigator.wakeLock?.request?.('screen').catch(() => null);
@@ -87,7 +92,7 @@ export async function saveOffline(video: Video, onProgress: (p: number) => void)
       }
     }
 
-    const res = await fetch(video.src);
+    const res = await fetch(video.src, { signal });
     if (!res.ok || !res.body) throw new Error(`Download fehlgeschlagen (${res.status})`);
     const total = Number(res.headers.get('content-length') || 0) || video.size || 0;
     let received = 0;
@@ -115,6 +120,7 @@ export async function saveOffline(video: Video, onProgress: (p: number) => void)
       if (total > 0 && onDisk !== total) {
         throw new Error(`Unvollständig (${Math.round((onDisk / total) * 100)}%) – bitte erneut laden`);
       }
+      checkAborted();
       await db.done.put({ id: video.id, size: onDisk });
     } else {
       // Read in chunks (not res.blob()) to report progress. Chunks are folded
@@ -140,6 +146,7 @@ export async function saveOffline(video: Video, onProgress: (p: number) => void)
       if (total > 0 && blob.size !== total) {
         throw new Error('Unvollständig – bitte erneut laden');
       }
+      checkAborted();
       await db.files.put({ id: video.id, blob });
       await db.done.put({ id: video.id, size: blob.size });
     }

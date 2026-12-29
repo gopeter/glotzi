@@ -148,6 +148,9 @@ async function resolveEntry(entry) {
   } else if (entry.type === 'channel') {
     // Channel feeds are ordered newest first, so the first N items are the latest uploads.
     const ch = await yt.getChannel(entry.yt_id);
+    // Items of a channel feed don't name the channel – what itemToVideo() finds
+    // in its place is the view count ("135K").
+    const channel = text(ch.metadata?.title) || entry.title || '';
     let items = [];
     try {
       let feed = await ch.getVideos();
@@ -165,7 +168,7 @@ async function resolveEntry(entry) {
     if (items.length === 0) items = feedItems(ch);
     for (const item of items.slice(0, limit)) {
       const vid = itemToVideo(item, entry.id);
-      if (vid) out.push(vid);
+      if (vid) out.push({ ...vid, channel });
     }
   }
   return out;
