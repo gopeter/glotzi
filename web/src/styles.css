@@ -116,4 +116,6 @@ input {
 .profile-admin-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .profile-chip { display: inline-flex; align-items: center; gap: 8px; }
 select { font: inherit; border: none; border-radius: 14px; padding: 12px; background: rgba(255, 255, 255, 0.95); color: #1e1b4b; }
+.wl-limit { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); font-size: 13px; }
+.wl-limit select { padding: 5px 10px; border-radius: 10px; }
 details summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; }

@@ -3,8 +3,8 @@ import fastifyStatic from '@fastify/static';
 import path from 'node:path';
 import fs from 'node:fs';
 import { db, q, MEDIA_DIR } from './db.js';
-import { parseWhitelistUrl, syncEntry, syncAll, entryTitle, isSyncing } from './sync.js';
-import { enqueueMissing, getStatus, deleteMedia, videoFile } from './downloader.js';
+import { parseWhitelistUrl, syncEntry, syncAll, entryTitle, isSyncing, defaultLimit } from './sync.js';
+import { enqueueMissing, getStatus, deleteMedia, videoFile, updateYtdlp } from './downloader.js';
 
 const PORT = Number(process.env.PORT || 8080);
 const ADMIN_PIN = process.env.ADMIN_PIN || '1234';
@@ -89,6 +89,7 @@ app.register(async (admin) => {
     return entries.map((e) => ({
       ...e,
       video_count: q.videosBySource.all(e.id).length,
+      default_limit: defaultLimit(e.type),
       profiles: assignments.get(e.id) ?? [],
     }));
   });
@@ -98,6 +99,23 @@ app.register(async (admin) => {
     const ids = (req.body?.profile_ids ?? []).map(Number);
     q.clearAssignments.run(id);
     for (const pid of ids) q.addAssignment.run(id, pid);
+    return { ok: true };
+  });
+
+  // max_videos: null = server default, 0 = all videos, N = the first/latest N
+  admin.put('/api/whitelist/:id/limit', (req, reply) => {
+    const id = Number(req.params.id);
+    const limit = req.body?.max_videos;
+    if (limit !== null && !(Number.isSafeInteger(limit) && limit >= 0)) {
+      return reply.code(400).send({ error: 'max_videos ungültig' });
+    }
+    const entry = q.getWhitelist.get(id);
+    if (!entry || entry.type === 'video') {
+      return reply.code(404).send({ error: 'Kanal/Playlist nicht gefunden' });
+    }
+    q.setWhitelistLimit.run(limit, id);
+    // Sync in the background so the UI gets an instant response
+    syncEntry(id).catch((e) => console.error('Hintergrund-Sync fehlgeschlagen:', e.message));
     return { ok: true };
   });
 
@@ -131,7 +149,7 @@ app.register(async (admin) => {
       try {
         const title = await entryTitle(entry);
         db.prepare('UPDATE whitelist SET title = ? WHERE id = ?').run(title, entry.id);
-        await syncEntry({ ...entry, title });
+        await syncEntry(entry.id);
       } catch (e) {
         console.error('Hintergrund-Sync fehlgeschlagen:', e.message);
       }
@@ -167,6 +185,11 @@ app.register(async (admin) => {
         if (st.isFile()) mediaBytes += st.size;
       }
     } catch { /* ignore */ }
+    let freeBytes = null; // free space on the disk/volume behind DATA_DIR
+    try {
+      const st = fs.statfsSync(MEDIA_DIR);
+      freeBytes = st.bavail * st.bsize;
+    } catch { /* not supported on this filesystem */ }
     return {
       downloader: getStatus(),
       sync_running: isSyncing(),
@@ -179,6 +202,7 @@ app.register(async (admin) => {
       },
       errors: by('error').map((v) => ({ id: v.id, title: v.title, error: v.error })),
       media_bytes: mediaBytes,
+      free_bytes: freeBytes,
       videos: all.map((v) => ({ id: v.id, title: v.title, status: v.status })),
     };
   });
@@ -186,7 +210,11 @@ app.register(async (admin) => {
 
 // --- start ---
 app.listen({ port: PORT, host: '0.0.0.0' }).then(() => {
+  updateYtdlp(); // downloads wait for it
   enqueueMissing();
   setTimeout(() => syncAll().catch((e) => console.error(e)), 10_000);
-  setInterval(() => syncAll().catch((e) => console.error(e)), SYNC_INTERVAL_H * 3600 * 1000);
+  setInterval(() => {
+    updateYtdlp();
+    syncAll().catch((e) => console.error(e));
+  }, SYNC_INTERVAL_H * 3600 * 1000);
 });

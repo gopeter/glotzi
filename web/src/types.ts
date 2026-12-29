@@ -21,6 +21,8 @@ export interface WhitelistEntry {
   added_at: string;
   video_count: number;
   last_error: string;
+  max_videos: number | null; // null = server default, 0 = all
+  default_limit: number | null; // null for single videos
   profiles: number[]; // assigned profile ids, empty = all
 }
 
@@ -29,7 +31,8 @@ export interface ServerStatus {
   sync_running: boolean;
   counts: { total: number; ready: number; pending: number; downloading: number; error: number };
   errors: { id: string; title: string; error: string }[];
-  media_bytes: number;
+  media_bytes: number; // size of all downloaded videos
+  free_bytes: number | null; // free space on the server's data volume
   videos: { id: string; title: string; status: string }[];
 }
 

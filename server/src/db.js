@@ -53,6 +53,11 @@ try {
   db.exec("ALTER TABLE whitelist ADD COLUMN last_error TEXT DEFAULT ''");
 } catch { /* column already exists */ }
 
+// Migration: per-entry video limit (NULL = server default, 0 = all videos)
+try {
+  db.exec('ALTER TABLE whitelist ADD COLUMN max_videos INTEGER');
+} catch { /* column already exists */ }
+
 export const q = {
   allWhitelist: db.prepare('SELECT * FROM whitelist ORDER BY added_at DESC'),
   getWhitelist: db.prepare('SELECT * FROM whitelist WHERE id = ?'),
@@ -62,6 +67,7 @@ export const q = {
   ),
   deleteWhitelist: db.prepare('DELETE FROM whitelist WHERE id = ?'),
   setWhitelistError: db.prepare('UPDATE whitelist SET last_error = ? WHERE id = ?'),
+  setWhitelistLimit: db.prepare('UPDATE whitelist SET max_videos = ? WHERE id = ?'),
 
   allVideos: db.prepare('SELECT * FROM videos ORDER BY added_at DESC'),
   readyVideos: db.prepare("SELECT * FROM videos WHERE status = 'ready' ORDER BY added_at DESC"),

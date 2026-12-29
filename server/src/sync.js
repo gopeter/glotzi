@@ -9,6 +9,19 @@ const MAX_VIDEOS_PER_PLAYLIST = Number(process.env.MAX_VIDEOS_PER_PLAYLIST || 20
 // Channels are mirrored to their N most recent videos; older ones are pruned.
 const MAX_VIDEOS_PER_CHANNEL = Number(process.env.MAX_VIDEOS_PER_CHANNEL || 10);
 
+/** Server-wide default limit for an entry type (null for single videos). */
+export function defaultLimit(type) {
+  if (type === 'playlist') return MAX_VIDEOS_PER_PLAYLIST;
+  if (type === 'channel') return MAX_VIDEOS_PER_CHANNEL;
+  return null;
+}
+
+/** Effective limit of an entry: its own override (0 = all) or the default. */
+function entryLimit(entry) {
+  const limit = entry.max_videos ?? defaultLimit(entry.type);
+  return limit === 0 ? Infinity : limit;
+}
+
 let ytPromise = null;
 function getYT() {
   if (!ytPromise) ytPromise = Innertube.create();
@@ -106,6 +119,7 @@ function feedItems(feed) {
 /** Resolve one whitelist entry to a list of video metadata objects. */
 async function resolveEntry(entry) {
   const yt = await getYT();
+  const limit = entryLimit(entry);
   const out = [];
 
   if (entry.type === 'video') {
@@ -123,11 +137,11 @@ async function resolveEntry(entry) {
   } else if (entry.type === 'playlist') {
     let pl = await yt.getPlaylist(entry.yt_id);
     let items = feedItems(pl);
-    while (pl.has_continuation && items.length < MAX_VIDEOS_PER_PLAYLIST) {
+    while (pl.has_continuation && items.length < limit) {
       pl = await pl.getContinuation();
       items.push(...feedItems(pl));
     }
-    for (const item of items.slice(0, MAX_VIDEOS_PER_PLAYLIST)) {
+    for (const item of items.slice(0, limit)) {
       const vid = itemToVideo(item, entry.id);
       if (vid) out.push(vid);
     }
@@ -138,16 +152,18 @@ async function resolveEntry(entry) {
     try {
       let feed = await ch.getVideos();
       items = feedItems(feed);
-      while (feed.has_continuation && items.length < MAX_VIDEOS_PER_CHANNEL) {
+      while (feed.has_continuation && items.length < limit) {
         feed = await feed.getContinuation();
         items.push(...feedItems(feed));
       }
     } catch (e) {
+      // Never continue with a partial list – the missing videos would be pruned.
+      if (items.length > 0) throw e;
       console.warn(`Videos tab failed for ${entry.yt_id} (${e.message}), falling back to channel home`);
     }
     // Fallback: some channels expose videos only on their home tab
     if (items.length === 0) items = feedItems(ch);
-    for (const item of items.slice(0, MAX_VIDEOS_PER_CHANNEL)) {
+    for (const item of items.slice(0, limit)) {
       const vid = itemToVideo(item, entry.id);
       if (vid) out.push(vid);
     }
@@ -174,7 +190,19 @@ export async function entryTitle(entry) {
   }
 }
 
-export async function syncEntry(entry) {
+// Syncs run one at a time: a sync still using an old limit must not prune
+// what a newer one just added.
+let syncChain = Promise.resolve();
+export function syncEntry(id) {
+  const run = syncChain.then(() => {
+    const entry = q.getWhitelist.get(id); // fresh: may have changed while waiting
+    return entry ? doSyncEntry(entry) : 0;
+  });
+  syncChain = run.catch(() => {});
+  return run;
+}
+
+async function doSyncEntry(entry) {
   let videos;
   try {
     videos = await resolveEntry(entry);
@@ -183,10 +211,15 @@ export async function syncEntry(entry) {
     throw e;
   }
   if (videos.length === 0 && entry.type !== 'video') {
-    q.setWhitelistError.run('0 Videos gefunden – youtubei.js-Parser-Problem? Server-Logs prüfen.', entry.id);
-  } else {
-    q.setWhitelistError.run('', entry.id);
+    // Most likely a parser problem, not an empty source: keep what we have
+    // instead of pruning every video of this entry.
+    q.setWhitelistError.run(
+      '0 Videos gefunden, vorhandene Videos bleiben erhalten – youtubei.js-Parser-Problem? Server-Logs prüfen.',
+      entry.id
+    );
+    return 0;
   }
+  q.setWhitelistError.run('', entry.id);
   for (const vid of videos) {
     q.upsertVideo.run(vid);
     await fetchThumb(vid.id);
@@ -239,7 +272,7 @@ export async function syncAll() {
     const entries = q.allWhitelist.all();
     for (const entry of entries) {
       try {
-        await syncEntry(entry);
+        await syncEntry(entry.id);
       } catch (e) {
         console.error(`Sync-Fehler bei ${entry.url}:`, e.message);
       }

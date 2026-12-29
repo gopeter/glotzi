@@ -132,5 +132,5 @@ PersistentKeepalive = 25
 - **App loads but offline features are missing:** opened via `http://` instead of `https://`? Secure context required.
 - **UI doesn't show recent changes:** the service worker may serve a cached shell — hard reload (Ctrl+Shift+R) or DevTools → Application → Service Workers → Unregister.
 - **Whitelist entry shows a ⚠ error:** the message is stored per entry; "0 Videos gefunden" usually means youtubei.js needs an update (rebuild the image).
-- **Downloads fail:** YouTube changed something → rebuild pulls the latest yt-dlp: `docker compose build --no-cache glotzi && docker compose up -d`.
+- **Downloads fail:** YouTube changed something → yt-dlp updates itself on start and every `SYNC_INTERVAL_HOURS`, so `docker restart glotzi` usually helps. Otherwise rebuild the image: `docker compose build --no-cache glotzi && docker compose up -d`.
 - **No connection on the road:** VPN toggle on? `AllowedIPs` includes the home subnet? Return route configured on the home side?

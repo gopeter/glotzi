@@ -2,11 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Profile, ServerStatus, WhitelistEntry } from '../types';
 import {
   addProfile, addWhitelist, checkPin, getServerStatus, getWhitelist, loadProfiles,
-  removeProfile, removeWhitelist, setEntryProfiles, triggerSync,
+  removeProfile, removeWhitelist, setEntryLimit, setEntryProfiles, triggerSync,
 } from '../api';
 import { storageEstimate } from '../db';
 
 const PROFILE_EMOJIS = ['🦄', '🦖', '🐼', '🚀', '🐙', '🦊', '🌈', '⚽'];
+
+const LIMITS = [5, 10, 20, 30, 50, 100];
 
 function fmtBytes(n: number) {
   if (!n) return '0 MB';
@@ -35,7 +37,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
       setProfiles(await loadProfiles());
       setStatus(await getServerStatus(p));
       const est = await storageEstimate();
-      setDeviceStorage(`${fmtBytes(est.usage ?? 0)} von ${fmtBytes(est.quota ?? 0)} belegt`);
+      setDeviceStorage(`${fmtBytes(est.usage ?? 0)} von max. ${fmtBytes(est.quota ?? 0)} belegt`);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -83,6 +85,23 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
       ? entry.profiles.filter((id) => id !== profileId)
       : [...entry.profiles, profileId];
     await setEntryProfiles(pin, entry.id, next);
+    refresh(pin);
+  };
+
+  const changeLimit = async (entry: WhitelistEntry, value: string) => {
+    const next = value === '' ? null : Number(value);
+    const name = entry.title || entry.yt_id;
+    const effective = (next ?? entry.default_limit) || Infinity;
+    if (effective < entry.video_count &&
+      !confirm(`"${name}" hat ${entry.video_count} Videos. Alle über ${effective} werden vom Server gelöscht. Fortfahren?`)) return;
+    if (effective === Infinity && entry.type === 'channel' &&
+      !confirm(`Wirklich ALLE Videos des Kanals "${name}" herunterladen? Das können sehr viele sein.`)) return;
+    setError('');
+    try {
+      await setEntryLimit(pin, entry.id, next);
+    } catch (e) {
+      setError((e as Error).message);
+    }
     refresh(pin);
   };
 
@@ -181,6 +200,16 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
                 <span className="wl-count">{e.video_count} Videos</span>
                 <button className="wl-del" onClick={() => remove(e)}>🗑</button>
               </div>
+              {e.type !== 'video' && (
+                <label className="wl-limit">
+                  {e.type === 'channel' ? 'Neueste Videos:' : 'Videos ab Anfang:'}
+                  <select value={e.max_videos ?? ''} onChange={(ev) => changeLimit(e, ev.target.value)}>
+                    <option value="">Standard ({e.default_limit || 'alle'})</option>
+                    {LIMITS.map((n) => <option key={n} value={n}>{n}</option>)}
+                    <option value={0}>Alle</option>
+                  </select>
+                </label>
+              )}
               {profiles.length > 0 && (
                 <div className="wl-profiles">
                   {profiles.map((p) => (
@@ -211,7 +240,10 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
               {status.counts.downloading > 0 && ` – lädt gerade (${status.downloader.queued} in Warteschlange)`}
               {status.counts.error > 0 && ` – ${status.counts.error} Fehler`}
               <br />
-              Serverspeicher: {fmtBytes(status.media_bytes)} · Gerätespeicher: {deviceStorage}
+              Server: Videos belegen {fmtBytes(status.media_bytes)}
+              {status.free_bytes != null && `, noch ${fmtBytes(status.free_bytes)} frei`}
+              <br />
+              Dieses Gerät (Offline-Videos im Browser): {deviceStorage}
             </p>
             {status.errors.length > 0 && (
               <details>

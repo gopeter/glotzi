@@ -90,6 +90,16 @@ export async function setEntryProfiles(pin: string, entryId: number, profileIds:
   });
 }
 
+/** maxVideos: null = server default, 0 = all videos. */
+export async function setEntryLimit(pin: string, entryId: number, maxVideos: number | null): Promise<void> {
+  const res = await fetch(`/api/whitelist/${entryId}/limit`, {
+    method: 'PUT',
+    headers: { ...adminHeaders(pin), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ max_videos: maxVideos }),
+  });
+  if (!res.ok) throw new Error('Limit speichern fehlgeschlagen');
+}
+
 export async function addProfile(pin: string, name: string, emoji: string): Promise<void> {
   await fetch('/api/profiles', {
     method: 'POST',

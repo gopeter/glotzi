@@ -8,6 +8,7 @@ const MAX_HEIGHT = process.env.MAX_HEIGHT || '720';
 
 const queue = [];
 let current = null;
+let updating = false;
 
 export function videoFile(id) {
   return path.join(MEDIA_DIR, `${id}.mp4`);
@@ -38,9 +39,34 @@ export function enqueueMissing() {
   for (const vid of q.pendingVideos.all()) enqueue(vid.id);
 }
 
+/** Update yt-dlp in place. YouTube breaks older versions every few weeks, so a
+ *  long-running container has to keep up. Downloads wait until this is done;
+ *  if the update fails, the installed version is used. */
+export function updateYtdlp() {
+  if (updating) return;
+  updating = true;
+  const proc = spawn(YTDLP, ['-U'], { stdio: 'inherit', timeout: 5 * 60_000 });
+  const done = (problem) => {
+    if (!updating) return;
+    if (problem) console.warn(`yt-dlp-Update fehlgeschlagen: ${problem}`);
+    updating = false;
+    processQueue();
+  };
+  proc.on('close', (code) => done(code === 0 ? '' : `Code ${code}`));
+  proc.on('error', (e) => done(e.message));
+}
+
+/** yt-dlp prints long warnings before the actual error – keep only the latter. */
+function errorMessage(stderr) {
+  const errors = stderr.split('\n').filter((l) => l.startsWith('ERROR:'));
+  return errors.length ? errors.join('\n').slice(0, 500) : stderr.trim().slice(-500);
+}
+
 function processQueue() {
-  if (current || queue.length === 0) return;
+  if (current || updating || queue.length === 0) return;
   const id = queue.shift();
+  // Removed or pruned while waiting in the queue
+  if (!q.getVideo.get(id)) return processQueue();
   current = id;
   q.setStatus.run({ id, status: 'downloading', error: '' });
 
@@ -65,11 +91,13 @@ function processQueue() {
     process.stderr.write(d);
   });
   proc.on('close', (code) => {
-    if (code === 0 && fs.existsSync(out)) {
+    if (!q.getVideo.get(id)) {
+      deleteMedia(id); // removed or pruned during the download
+    } else if (code === 0 && fs.existsSync(out)) {
       q.setStatus.run({ id, status: 'ready', error: '' });
       console.log(`Download fertig: ${id}`);
     } else {
-      q.setStatus.run({ id, status: 'error', error: stderr.slice(-500) });
+      q.setStatus.run({ id, status: 'error', error: errorMessage(stderr) });
       console.error(`Download fehlgeschlagen: ${id} (Code ${code})`);
     }
     current = null;

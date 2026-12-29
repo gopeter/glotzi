@@ -5,7 +5,7 @@ A safe, self-hosted YouTube client for kids: **strict whitelist only**, per-kid 
 ## How it works
 
 - Parents whitelist single videos, playlists, or entire channels in a PIN-protected parent area.
-- The server (Fastify + SQLite + [youtubei.js](https://github.com/LuanRT/YouTube.js) + [yt-dlp](https://github.com/yt-dlp/yt-dlp)) syncs metadata, downloads the videos, and serves app + media. Channels mirror their latest 10 uploads, playlists their first 20 entries (configurable).
+- The server (Fastify + SQLite + [youtubei.js](https://github.com/LuanRT/YouTube.js) + [yt-dlp](https://github.com/yt-dlp/yt-dlp)) syncs metadata, downloads the videos, and serves app + media. Channels mirror their latest 10 uploads, playlists their first 20 entries (configurable, and overridable per channel/playlist in the parent area, up to "all").
 - Kids pick their profile in a PWA (React + Vite) and see only what's assigned to them. Search runs entirely on-device.
 - Tap ⬇ to store a video on the tablet — full offline playback on planes and road trips, including search and UI.
 - Nothing is exposed to the internet: LAN at home, VPN (WireGuard/Tailscale) on the road, HTTPS via DNS-01 certificates (Caddy + Cloudflare DNS).
