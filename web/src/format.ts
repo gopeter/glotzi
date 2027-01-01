@@ -12,3 +12,27 @@ export function fmtDuration(s: number): string {
     ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
     : `${m}:${String(sec).padStart(2, '0')}`;
 }
+
+/** Descriptions are full of links to shops and other platforms – nothing for kids. */
+export function cleanDescription(text: string): string {
+  return text
+    .split('\n')
+    .filter((line) => !/https?:\/\/|www\./i.test(line))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+const DAY = 24 * 3600 * 1000;
+const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+
+/** "Heute", "Gestern", "Vor 5 Tagen", then the date. */
+export function fmtDate(iso: string | undefined): string {
+  const date = new Date(iso || NaN);
+  if (isNaN(date.getTime())) return '';
+  const days = Math.round((startOfDay(new Date()) - startOfDay(date)) / DAY);
+  if (days <= 0) return 'Heute';
+  if (days === 1) return 'Gestern';
+  if (days < 7) return `Vor ${days} Tagen`;
+  return date.toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' });
+}

@@ -1,16 +1,16 @@
-import type { Video, WhitelistEntry, ServerStatus, Profile } from './types';
+import type { Progress, Video, WhitelistEntry, ServerStatus, Profile } from './types';
 import { db } from './db';
 
 /** fetch() that gives up after a few seconds. Without VPN the server is often not
  *  refusing but just silent – then we want the local copy, not a minute of waiting. */
-async function fetchJson<T>(url: string, timeoutMs = 8000): Promise<T> {
+async function fetchJson<T>(url: string, init: RequestInit = {}, timeoutMs = 8000): Promise<T> {
   // Only "false" is reliable: "true" just means some network is there, not that
   // our server is reachable (e.g. no VPN) – that's what the timeout is for.
   if (!navigator.onLine) throw new Error('offline');
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { signal: ctrl.signal });
+    const res = await fetch(url, { ...init, signal: ctrl.signal });
     if (!res.ok) throw new Error(String(res.status));
     return await res.json();
   } finally {
@@ -57,6 +57,16 @@ export async function loadVideos(keepIds: Set<string>): Promise<{ videos: Video[
   } catch {
     return { videos: await loadLocalVideos(), online: false };
   }
+}
+
+/** Send new progress of a profile and get the merged state of all devices back. */
+export function exchangeProgress(profileId: number, items: Progress[]): Promise<Progress[]> {
+  return fetchJson(`/api/profiles/${profileId}/progress`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items }),
+    keepalive: items.length < 100, // may outlive the page; limited to 64 KB
+  });
 }
 
 export async function checkPin(pin: string): Promise<boolean> {

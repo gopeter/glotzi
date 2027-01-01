@@ -2,9 +2,9 @@ import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import path from 'node:path';
 import fs from 'node:fs';
-import { db, q, MEDIA_DIR } from './db.js';
-import { parseWhitelistUrl, syncEntry, syncAll, entryTitle, isSyncing, defaultLimit } from './sync.js';
-import { enqueueMissing, getStatus, deleteMedia, videoFile, updateYtdlp, recoverInterrupted } from './downloader.js';
+import { q, transaction, MEDIA_DIR } from './db.js';
+import { parseWhitelistUrl, syncEntry, syncAll, entryTitle, isSyncing, defaultLimit, removeIfUnused } from './sync.js';
+import { enqueueMissing, getStatus, videoFile, updateYtdlp, recoverInterrupted } from './downloader.js';
 
 const PORT = Number(process.env.PORT || 8080);
 const ADMIN_PIN = process.env.ADMIN_PIN || '1234';
@@ -40,35 +40,83 @@ const requireAdmin = (req, reply, done) => {
   done();
 };
 
-// --- public API (kid app) ---
-app.get('/api/videos', () => {
-  // whitelist_id -> assigned profile ids (no rows = visible to all)
+/** whitelist_id -> assigned profile ids (no entry = visible to all) */
+function assignedProfiles() {
   const assignments = new Map();
   for (const a of q.allAssignments.all()) {
     if (!assignments.has(a.whitelist_id)) assignments.set(a.whitelist_id, []);
     assignments.get(a.whitelist_id).push(a.profile_id);
+  }
+  return assignments;
+}
+
+// --- public API (kid app) ---
+app.get('/api/videos', () => {
+  const assignments = assignedProfiles();
+  const sources = new Map(); // video id -> the entries it belongs to
+  for (const { video_id, ...s } of q.allSources.all()) {
+    if (!sources.has(video_id)) sources.set(video_id, []);
+    sources.get(video_id).push({ ...s, allowed_profiles: assignments.get(s.id) ?? [] });
   }
   return q.readyVideos.all().map((v) => {
     let size = 0;
     try {
       size = fs.statSync(videoFile(v.id)).size;
     } catch { /* file missing */ }
+    const own = sources.get(v.id) ?? [];
     return {
       id: v.id,
       title: v.title,
       description: v.description,
       channel: v.channel,
+      channel_id: v.channel_id,
       duration: v.duration,
       published: v.published,
+      published_at: v.published_at,
+      added_at: v.added_at,
       size,
       thumb: `/media/thumbs/${v.id}.jpg`,
       src: `/media/${v.id}.mp4`,
-      allowed_profiles: assignments.get(v.source_id) ?? [],
+      sources: own,
+      // Visible to whoever may see one of its sources
+      allowed_profiles: own.some((s) => s.allowed_profiles.length === 0)
+        ? []
+        : [...new Set(own.flatMap((s) => s.allowed_profiles))],
     };
   });
 });
 
 app.get('/api/profiles', () => q.allProfiles.all());
+
+// Devices send what was watched since their last contact (possibly nothing)
+// and get the merged state of the profile back.
+const isProgress = (p) =>
+  /^[\w-]{11}$/.test(p?.video_id ?? '') &&
+  Number.isFinite(p.position) && p.position >= 0 &&
+  Number.isSafeInteger(p.updated_at) && p.updated_at > 0;
+
+app.post('/api/profiles/:id/progress', (req, reply) => {
+  const profile = q.getProfile.get(Number(req.params.id));
+  if (!profile) return reply.code(404).send({ error: 'Profil nicht gefunden' });
+  const items = req.body?.items;
+  if (!Array.isArray(items) || !items.every(isProgress)) {
+    return reply.code(400).send({ error: 'items ungültig' });
+  }
+  const now = Date.now();
+  transaction(() => {
+    for (const p of items) {
+      q.saveProgress.run({
+        profile_id: profile.id,
+        video_id: p.video_id,
+        position: p.position,
+        finished: p.finished ? 1 : 0,
+        // A device whose clock is ahead must not win forever
+        updated_at: Math.min(p.updated_at, now),
+      });
+    }
+  });
+  return q.getProgress.all(profile.id).map((p) => ({ ...p, finished: !!p.finished }));
+});
 
 app.post('/api/pin-check', (req, reply) => {
   if ((req.body?.pin ?? '') === ADMIN_PIN) return { ok: true };
@@ -80,11 +128,7 @@ app.register(async (admin) => {
   admin.addHook('preHandler', requireAdmin);
 
   admin.get('/api/whitelist', () => {
-    const assignments = new Map();
-    for (const a of q.allAssignments.all()) {
-      if (!assignments.has(a.whitelist_id)) assignments.set(a.whitelist_id, []);
-      assignments.get(a.whitelist_id).push(a.profile_id);
-    }
+    const assignments = assignedProfiles();
     const entries = q.allWhitelist.all();
     return entries.map((e) => ({
       ...e,
@@ -129,6 +173,7 @@ app.register(async (admin) => {
   admin.delete('/api/profiles/:id', (req) => {
     const id = Number(req.params.id);
     q.clearProfileAssignments.run(id);
+    q.clearProfileProgress.run(id);
     q.deleteProfile.run(id);
     return { ok: true };
   });
@@ -148,7 +193,7 @@ app.register(async (admin) => {
     (async () => {
       try {
         const title = await entryTitle(entry);
-        db.prepare('UPDATE whitelist SET title = ? WHERE id = ?').run(title, entry.id);
+        q.setWhitelistTitle.run(title, entry.id);
         await syncEntry(entry.id);
       } catch (e) {
         console.error('Hintergrund-Sync fehlgeschlagen:', e.message);
@@ -160,13 +205,11 @@ app.register(async (admin) => {
   admin.delete('/api/whitelist/:id', (req) => {
     const id = Number(req.params.id);
     const videos = q.videosBySource.all(id);
-    for (const v of videos) {
-      deleteMedia(v.id);
-      q.deleteVideo.run(v.id);
-    }
+    q.clearSources.run(id);
+    const removed = videos.filter(removeIfUnused);
     q.clearAssignments.run(id);
     q.deleteWhitelist.run(id);
-    return { ok: true, removed_videos: videos.length };
+    return { ok: true, removed_videos: removed.length };
   });
 
   admin.post('/api/sync', () => {

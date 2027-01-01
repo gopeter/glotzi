@@ -16,6 +16,9 @@ export const DownloadIcon = () => (
 export const CheckIcon = () => (
   <svg className="icon" {...base}><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
 );
+export const PlaylistIcon = () => (
+  <svg className="icon" {...base}><path d="M4 6h16M4 12h9M4 18h9M17 12.5v6l4.5-3z" /></svg>
+);
 export const CancelIcon = () => (
   <svg className="icon icon-sm" {...base}><path d="M6 6l12 12M18 6L6 18" /></svg>
 );

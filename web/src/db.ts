@@ -1,15 +1,20 @@
 import Dexie, { type Table } from 'dexie';
-import type { Video } from './types';
+import type { Progress, Video } from './types';
+
+/** dirty = the server doesn't know this state yet */
+export type ProgressRow = Progress & { profile_id: number; dirty: boolean };
 
 class GlotziDB extends Dexie {
   videos!: Table<Video, string>;
   files!: Table<{ id: string; blob: Blob }, string>; // fallback when OPFS is unavailable
   done!: Table<{ id: string; size: number }, string>; // completion markers – a download only counts when fully verified
+  progress!: Table<ProgressRow, [number, string]>;
 
   constructor() {
     super('glotzi');
     this.version(1).stores({ videos: 'id,title,channel', files: 'id' });
     this.version(2).stores({ videos: 'id,title,channel', files: 'id', done: 'id' });
+    this.version(3).stores({ progress: '[profile_id+video_id],profile_id' });
   }
 }
 

@@ -7,8 +7,12 @@ import {
 } from './db';
 import { fmtBytes } from './format';
 import { search } from './search';
+import { buildLibrary } from './library';
+import { openProgress, syncProgress } from './progress';
+import { goBack, navigate, routeTo, useRoute } from './route';
 import ProfileSelect from './components/ProfileSelect';
-import VideoGrid from './components/VideoGrid';
+import VideoList from './components/VideoList';
+import Collections, { fmtCount } from './components/Collections';
 import Player from './components/Player';
 import AdminPanel from './components/AdminPanel';
 import { DownloadIcon } from './components/Icons';
@@ -22,6 +26,8 @@ function withFlags(list: Video[], offlineIds: Set<string>, prev: Video[]): Video
     return before && JSON.stringify(before) === JSON.stringify(next) ? before : next;
   });
 }
+
+const NO_VIDEOS: Video[] = [];
 
 export default function App() {
   const [profile, setProfile] = useState<Profile | null>(() => {
@@ -40,6 +46,12 @@ export default function App() {
   const [offlineOnly, setOfflineOnly] = useState(false);
   const [freeBytes, setFreeBytes] = useState(0);
   const [persisted, setPersisted] = useState(true);
+  const route = useRoute();
+  const view = 'key' in route ? `${route.view}/${route.key}` : route.view;
+  useEffect(() => setQuery(''), [view]); // a search belongs to the view it was made in
+
+  const profileId = profile?.id ?? null;
+  useEffect(() => openProgress(profileId), [profileId]);
 
   const updateStorage = useCallback(async () => {
     const est = await storageEstimate();
@@ -101,30 +113,47 @@ export default function App() {
 
   useEffect(() => {
     refresh();
-    const onNet = () => refresh();
+    const onNet = () => { refresh(); syncProgress(); };
+    // Back in the app: get what was watched on other devices, send what couldn't be sent
+    const onVisible = () => { if (document.visibilityState === 'visible') syncProgress(); };
+    document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('online', onNet);
     window.addEventListener('offline', onNet);
     return () => {
+      document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('online', onNet);
       window.removeEventListener('offline', onNet);
     };
   }, [refresh]);
 
+  const library = useMemo(
+    () => buildLibrary(offlineOnly ? videos.filter((v) => v.offline) : videos, profileId ?? 0),
+    [videos, offlineOnly, profileId]
+  );
+  const within =
+    route.view === 'channel' ? library.channels.get(route.key)
+      : route.view === 'playlist' ? library.playlists.get(route.key)
+        : undefined;
+  const inCollection = route.view === 'channel' || route.view === 'playlist';
+  const pool = inCollection ? within?.videos ?? NO_VIDEOS : library.feed;
   const visible = useMemo(() => {
-    let list = search(query, videos);
-    if (profile) {
-      list = list.filter(
-        (v) => !v.allowed_profiles?.length || v.allowed_profiles.includes(profile.id)
-      );
-    }
-    if (offlineOnly) list = list.filter((v) => v.offline);
-    return list;
-  }, [query, videos, offlineOnly, profile]);
+    const hits = search(query, pool);
+    if (!inCollection || hits === pool) return hits;
+    const ids = new Set(hits.map((v) => v.id));
+    return pool.filter((v) => ids.has(v.id)); // keep the playlist's order
+  }, [query, pool, inCollection]);
+
+  const matches = (title: string) => title.toLowerCase().includes(query.trim().toLowerCase());
+  const channels = [...library.channels.values()].filter((c) => c.listed && matches(c.title));
+  const playlists = [...library.playlists.values()].filter((c) => matches(c.title));
+  const isEmpty = route.view === 'collections'
+    ? channels.length + playlists.length === 0
+    : visible.length === 0;
 
   if (!profile) {
     return (
       <>
-        <ProfileSelect onSelect={(p) => { localStorage.setItem('glotzi.profile', JSON.stringify(p)); setProfile(p); }} />
+        <ProfileSelect onSelect={(p) => { localStorage.setItem('glotzi.profile', JSON.stringify(p)); navigate(routeTo.feed); setProfile(p); }} />
         <button className="gear gear-float" title="Elternbereich" onClick={() => setShowAdmin(true)}>
           ⚙️
         </button>
@@ -163,6 +192,22 @@ export default function App() {
             ⚙️
           </button>
         </div>
+        <nav className="tabs">
+          <button
+            className={route.view === 'feed' ? 'tab tab-on' : 'tab'}
+            aria-current={route.view === 'feed' ? 'page' : undefined}
+            onClick={() => navigate(routeTo.feed)}
+          >
+            Videos
+          </button>
+          <button
+            className={route.view !== 'feed' ? 'tab tab-on' : 'tab'}
+            aria-current={route.view === 'collections' ? 'page' : undefined}
+            onClick={() => navigate(routeTo.collections)}
+          >
+            Kanäle &amp; Playlists
+          </button>
+        </nav>
       </header>
 
       <main className="app">
@@ -176,9 +221,36 @@ export default function App() {
           </p>
         )}
 
-        <VideoGrid videos={visible} onPlay={setPlaying} onSaved={onSaved} onRemove={onRemove} online={online} />
+        {inCollection && (
+          <div className="collection-head">
+            <button className="back-btn" onClick={goBack}>← Zurück</button>
+            {within && (
+              <div>
+                <h1>{within.title}</h1>
+                <div className="meta">
+                  {within.kind === 'channel' ? 'Kanal' : 'Playlist'} · {fmtCount(within.videos.length)}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
-        {visible.length === 0 && (
+        {route.view === 'collections' ? (
+          <Collections channels={channels} playlists={playlists} />
+        ) : (
+          <VideoList
+            key={view}
+            videos={visible}
+            within={within}
+            profileId={profile.id}
+            onPlay={setPlaying}
+            onSaved={onSaved}
+            onRemove={onRemove}
+            online={online}
+          />
+        )}
+
+        {isEmpty && (
           <p className="empty">
             {!loaded
               ? 'Videos werden geladen…'

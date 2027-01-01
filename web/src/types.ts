@@ -1,10 +1,31 @@
+/** A whitelist entry a video belongs to. */
+export interface Source {
+  id: number;
+  type: 'video' | 'playlist' | 'channel';
+  title: string;
+  position: number | null; // order within the source
+  allowed_profiles: number[]; // empty = visible to all profiles
+}
+
+/** How far a kid got in a video. */
+export interface Progress {
+  video_id: string;
+  position: number; // seconds to resume at, 0 = from the start
+  finished: boolean; // watched to the end at least once
+  updated_at: number; // ms
+}
+
 export interface Video {
   id: string;
   title: string;
   description: string;
   channel: string;
+  channel_id?: string; // the optional fields are missing in local copies of older versions
   duration: number; // seconds
   published: string;
+  published_at?: string; // ISO date, '' if unknown
+  added_at?: string;
+  sources?: Source[];
   size: number; // bytes on the server
   thumb: string;
   src: string;
