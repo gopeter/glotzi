@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Innertube } from 'youtubei.js';
-import { q, THUMB_DIR } from './db.js';
+import { q, transaction, THUMB_DIR } from './db.js';
 import { enqueueMissing, deleteMedia } from './downloader.js';
 
 // Playlists are mirrored to their first N entries (playlist order); the rest is pruned.
@@ -24,7 +24,11 @@ function entryLimit(entry) {
 
 let ytPromise = null;
 function getYT() {
-  if (!ytPromise) ytPromise = Innertube.create();
+  if (!ytPromise) {
+    // Without a language YouTube answers in English – including translated video titles.
+    ytPromise = Innertube.create({ lang: 'de', location: 'DE' });
+    ytPromise.catch(() => { ytPromise = null; }); // try again next time
+  }
   return ytPromise;
 }
 
@@ -83,6 +87,44 @@ async function fetchThumb(videoId) {
   }
 }
 
+const CHANNEL_ID_RE = /^UC[\w-]{22}$/;
+const channelId = (id) => (CHANNEL_ID_RE.test(id ?? '') ? id : '');
+
+/** Cut a text at a word boundary. */
+const shorten = (s, max) => (s.length <= max ? s : `${s.slice(0, max).replace(/\s+\S*$/, '')} …`);
+
+/** Everything only the video itself knows – list items lack most of it. */
+async function fetchDetails(id) {
+  const yt = await getYT();
+  const info = await yt.getBasicInfo(id);
+  const b = info.basic_info;
+  const m = info.page[0].microformat;
+  const published = new Date(m?.publish_date ?? m?.upload_date ?? NaN);
+  return {
+    title: b.title ?? '',
+    description: shorten(b.short_description ?? '', 1000),
+    channel: b.author ?? '',
+    channel_id: channelId(b.channel_id) || channelId(b.channel?.id),
+    duration: b.duration || 0,
+    published_at: isNaN(published) ? '' : published.toISOString(),
+  };
+}
+
+/** Lists carry titles in our language, the details of a video only the original.
+ *  Get the same one for single videos. ('' if that fails) */
+async function fetchTranslatedTitle(id) {
+  try {
+    const yt = await getYT();
+    const { data } = await yt.actions.execute('/next', { videoId: id });
+    const title = data.contents.twoColumnWatchNextResults.results.results.contents
+      .find((c) => c.videoPrimaryInfoRenderer).videoPrimaryInfoRenderer.title;
+    return title.simpleText ?? title.runs.map((run) => run.text).join('');
+  } catch (e) {
+    console.warn(`Translated title for ${id} failed: ${e.message}`);
+    return '';
+  }
+}
+
 const VIDEO_ID_RE = /^[\w-]{11}$/;
 
 /** Defensive extraction: supports classic video nodes (PlaylistVideo, GridVideo, …)
@@ -95,15 +137,19 @@ function itemToVideo(item, sourceId) {
     item.on_tap_endpoint?.payload?.videoId ??
     item.renderer_context?.command_context?.on_tap?.payload?.videoId;
   if (!id || !VIDEO_ID_RE.test(id)) return null;
+  const byline = item.metadata?.metadata?.metadata_rows?.[0]?.metadata_parts?.[0]?.text;
+  const author = text(item.author?.name ?? item.author);
   return {
     id,
     title: text(item.title) || text(item.metadata?.title) || '',
     description: '',
     channel:
-      text(item.author?.name ?? item.author) ||
-      text(item.metadata?.metadata?.metadata_rows?.[0]?.metadata_parts?.[0]?.text) ||
+      (author === 'N/A' ? '' : author) || // youtubei.js' placeholder for "unknown"
+      text(byline) ||
       '',
-    duration: item.duration?.seconds ?? item.length_seconds ?? 0,
+    channel_id:
+      channelId(item.author?.id) || channelId(byline?.runs?.[0]?.endpoint?.payload?.browseId),
+    duration: item.duration?.seconds || item.length_seconds || 0,
     source_id: sourceId,
     published: text(item.published) || '',
   };
@@ -116,26 +162,20 @@ function feedItems(feed) {
   return [...(feed.items ?? [])];
 }
 
-/** Resolve one whitelist entry to a list of video metadata objects. */
+/** Resolve one whitelist entry to its current title and a list of video metadata objects. */
 async function resolveEntry(entry) {
   const yt = await getYT();
   const limit = entryLimit(entry);
   const out = [];
+  let title = '';
 
   if (entry.type === 'video') {
-    const info = await yt.getBasicInfo(entry.yt_id);
-    const b = info.basic_info;
-    out.push({
-      id: b.id,
-      title: b.title ?? '',
-      description: (b.short_description ?? '').slice(0, 500),
-      channel: b.author ?? '',
-      duration: b.duration ?? 0,
-      source_id: entry.id,
-      published: '',
-    });
+    const { published_at: _, ...details } = await fetchDetails(entry.yt_id);
+    title = (await fetchTranslatedTitle(entry.yt_id)) || details.title;
+    out.push({ id: entry.yt_id, ...details, title, source_id: entry.id, published: '' });
   } else if (entry.type === 'playlist') {
     let pl = await yt.getPlaylist(entry.yt_id);
+    title = text(pl.info?.title);
     let items = feedItems(pl);
     while (pl.has_continuation && items.length < limit) {
       pl = await pl.getContinuation();
@@ -150,7 +190,8 @@ async function resolveEntry(entry) {
     const ch = await yt.getChannel(entry.yt_id);
     // Items of a channel feed don't name the channel – what itemToVideo() finds
     // in its place is the view count ("135K").
-    const channel = text(ch.metadata?.title) || entry.title || '';
+    title = text(ch.metadata?.title);
+    const channel = title || entry.title || '';
     let items = [];
     try {
       let feed = await ch.getVideos();
@@ -168,10 +209,10 @@ async function resolveEntry(entry) {
     if (items.length === 0) items = feedItems(ch);
     for (const item of items.slice(0, limit)) {
       const vid = itemToVideo(item, entry.id);
-      if (vid) out.push({ ...vid, channel });
+      if (vid) out.push({ ...vid, channel, channel_id: channelId(entry.yt_id) });
     }
   }
-  return out;
+  return { title, videos: out };
 }
 
 /** Fetch a display title for a whitelist entry (best effort). */
@@ -206,13 +247,15 @@ export function syncEntry(id) {
 }
 
 async function doSyncEntry(entry) {
-  let videos;
+  let videos, title;
   try {
-    videos = await resolveEntry(entry);
+    ({ videos, title } = await resolveEntry(entry));
   } catch (e) {
     q.setWhitelistError.run(e.message, entry.id);
     throw e;
   }
+  if (!q.getWhitelist.get(entry.id)) return 0; // removed in the meantime
+  if (title) q.setWhitelistTitle.run(title, entry.id);
   if (videos.length === 0 && entry.type !== 'video') {
     // Most likely a parser problem, not an empty source: keep what we have
     // instead of pruning every video of this entry.
@@ -223,45 +266,60 @@ async function doSyncEntry(entry) {
     return 0;
   }
   q.setWhitelistError.run('', entry.id);
-  for (const vid of videos) {
-    q.upsertVideo.run(vid);
-    await fetchThumb(vid.id);
-  }
 
-  // Some list item types (LockupView) don't carry a duration – fetch details once.
-  const yt = await getYT();
-  for (const vid of videos) {
-    const stored = q.getVideo.get(vid.id);
-    if (stored && stored.duration > 0) continue;
-    try {
-      const info = await yt.getBasicInfo(vid.id);
-      const duration = info.basic_info.duration ?? 0;
-      if (duration > 0) {
-        q.setVideoDetails.run(
-          duration,
-          (info.basic_info.short_description ?? '').slice(0, 500),
-          vid.id
-        );
-      }
-    } catch (e) {
-      console.warn(`Details for ${vid.id} failed: ${e.message}`);
-    }
-  }
+  // Mirror the source: remember what belongs to it (in order) and remove videos
+  // that are no longer part of any entry (e.g. channel uploads that rotated out
+  // of the most-recent window).
+  const before = q.videosBySource.all(entry.id);
+  transaction(() => {
+    q.clearSources.run(entry.id);
+    videos.forEach((vid, position) => {
+      q.upsertVideo.run(vid);
+      q.addSource.run(vid.id, entry.id, position);
+    });
+  });
+  for (const v of before) removeIfUnused(v);
 
-  // Mirror the source: remove videos that are no longer part of it
-  // (e.g. channel uploads that rotated out of the most-recent window).
-  const currentIds = new Set(videos.map((v) => v.id));
-  for (const existing of q.videosBySource.all(entry.id)) {
-    if (!currentIds.has(existing.id)) {
-      deleteMedia(existing.id);
-      q.deleteVideo.run(existing.id);
-      console.log(`Pruned '${existing.title}' (no longer in source)`);
-    }
-  }
+  for (const vid of videos) await fetchThumb(vid.id);
+  await completeDetails(videos);
 
   console.log(`Sync '${entry.title || entry.yt_id}': ${videos.length} Videos`);
   enqueueMissing();
   return videos.length;
+}
+
+/** Delete a video unless it still belongs to a whitelist entry. */
+export function removeIfUnused(video) {
+  if (q.hasSource.get(video.id)) return false;
+  deleteMedia(video.id);
+  q.deleteVideo.run(video.id);
+  console.log(`Removed '${video.title}' (no longer in any source)`);
+  return true;
+}
+
+/** Lists carry no exact date and often no duration or channel – ask once per video. */
+async function completeDetails(videos) {
+  let misses = 0;
+  for (const { id } of videos) {
+    const stored = q.getVideo.get(id);
+    if (!stored || (stored.duration > 0 && stored.channel_id && stored.published_at)) continue;
+    let complete = false;
+    try {
+      const { title: _, ...details } = await fetchDetails(id);
+      q.setVideoDetails.run({ id, ...details });
+      complete = details.published_at !== '';
+    } catch (e) {
+      console.warn(`Details for ${id} failed: ${e.message}`);
+      if (/unavailable/i.test(e.message)) continue; // only this video
+    }
+    // YouTube is probably blocking us: don't make it worse, the next sync tries again.
+    misses = complete ? 0 : misses + 1;
+    if (misses >= 5) {
+      console.warn('Giving up on video details for now');
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
 }
 
 let syncing = false;
